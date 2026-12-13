@@ -5,15 +5,15 @@
 #   app/build.sh --out <資料夾>  .app 放到指定資料夾（不覆蓋 ~/Applications）
 #   app/build.sh --no-open       裝好不開啟
 set -e
-cd "${0:A:h}"
 OUT="$HOME/Applications"; OPEN=1; UNIVERSAL=0
 while (( $# )); do
   case $1 in
     --universal) UNIVERSAL=1 ;;
     --no-open) OPEN=0 ;;
-    --out) OUT="$2"; shift ;;
+    --out) OUT="${2:A}"; shift ;;
   esac; shift
 done
+cd "${0:A:h}"
 VERSION="$(cat ../VERSION 2>/dev/null || echo 0.0.0)"
 APP="$OUT/AI Usage.app"
 BUILD="$(mktemp -d)"
