@@ -1,0 +1,86 @@
+# AI Usage Bar
+
+macOS 選單列 App ＋ zsh 指令：同時登入多個 **Claude Code**、**Codex**、**Antigravity CLI（agy）** 帳號，
+在選單列看每個帳號的 5 小時／7 天額度，額度用完時一個指令換帳號、接續同一段對話。
+
+*A macOS menu bar app and zsh helpers for running several Claude Code / Codex / Antigravity CLI accounts:
+see every account's 5-hour and weekly quota at a glance, and switch accounts (keeping the conversation) with one command.*
+
+## 功能
+
+**選單列 App（AI Usage）**
+- 每個工具一個官方 logo，外圈是目前帳號的剩餘額度（5h 與 7d 較少者）
+- 點開面板：每個帳號的 5h／7d 已用 %、距重置時間；白線標出窗口時間進度，用得比時間快會變橘色
+- 標出「使用中」與「建議」帳號（與 `*-auto` 相同評分）；滑鼠移到帳號上可直接在終端機開啟
+- 不依賴 CLI 腳本，直接讀 Keychain／`auth.json` 查詢；登入時啟動可在齒輪選單開關
+
+**指令（zsh）**
+
+| 指令 | 作用 |
+|---|---|
+| `claude-as <帳號> [參數]` | 用指定帳號開 Claude Code，例如 `claude-as work -c` |
+| `claude-alt [參數]` | 換「目前帳號的下一個」開啟（額度用完：`/exit` → `claude-alt -c`） |
+| `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
+| `claude-usage` | 列出各帳號用量（`--json`、`--pick`、`--fresh`） |
+| `claude-add <名稱>` | 新增帳號（貼上 `claude setup-token` 產生的 token） |
+| `codex-as / codex-alt / codex-auto / codex-usage` | Codex 版本；新增帳號：`codex-as <名稱> login` |
+| `agy-as / agy-alt / agy-auto / agy-usage / agy-add` | Antigravity CLI 版本 |
+
+## 安裝
+
+需要 macOS 14 以上、python3、Xcode Command Line Tools（`xcode-select --install`）。
+
+```zsh
+git clone https://github.com/bjo4/ai-usage-bar.git ~/Projects/ai-usage-bar
+~/Projects/ai-usage-bar/install.sh
+source ~/.zshrc
+```
+
+`install.sh` 會：把 `bin/` 的指令 symlink 到 `~/.local/bin`、在 `~/.zshrc` 加一行 `source …/shell/ai-usage.zsh`、
+建立設定檔、編譯並安裝 `~/Applications/AI Usage.app`。只要 App 可單獨執行 `app/build.sh`。
+
+## 設定檔
+
+`~/.config/ai-usage/config.json`（App 與指令共用，範例見 [`config.example.json`](config.example.json)）：
+
+```json
+{
+  "claude": { "default": "personal", "order": ["personal", "work"], "weights": { "work": 5 } },
+  "codex":  { "default": "personal", "order": ["personal", "work"], "weights": { "work": 5 } },
+  "agy":    { "order": ["personal", "work"], "weights": {} }
+}
+```
+
+- `default`：原生登入（`~/.claude`、`~/.codex`）在這套工具裡叫什麼名字
+- `order`：`*-alt` 輪替與列表順序
+- `weights`：方案額度倍數（例如 Max 5x = 5），讓 `*-auto` 能比較不同方案；沒寫 = 1
+
+## 運作方式
+
+| 工具 | 帳號存放 | 用量來源 |
+|---|---|---|
+| Claude Code | 原生登入；其他帳號的長效 token 存在 Keychain `claude-token-<名稱>`，以 `CLAUDE_CODE_OAUTH_TOKEN` 開啟。所有帳號共用 `~/.claude`，所以 `-c`／`-r` 可接續其他帳號的對話 | 原生登入查 `/api/oauth/usage`；token 帳號送 1 個 token 的 Haiku 請求，讀回應的 rate-limit header（每次會用到極少量額度） |
+| Codex | `~/.codex-accounts/<名稱>`，只有 `auth.json` 是自己的，其餘 symlink 回 `~/.codex`，以 `CODEX_HOME` 開啟 | `chatgpt.com/backend-api/wham/usage`（與 `/status` 相同，不耗額度） |
+| Antigravity CLI | agy 只有一個登入位置（Keychain `gemini`），切換＝替換那筆；各帳號的副本存在 `agy-token-<名稱>`。**同一時間只能用一個帳號** | `agy usage`（只能查目前帳號；其他帳號顯示最後一次記錄） |
+
+- Claude 的查詢結果快取在 `~/.cache/ai-usage/claude-usage.json`（App 與指令共用），10 分鐘內不重查；被限流（HTTP 429）後 15 分鐘內不再查，沿用上次的數字。
+- App 每 10 分鐘更新 Claude、每 3 分鐘更新 Codex／Agy。
+- 網路請求一律透過系統的 `curl`（使用系統憑證庫，公司內部 CA 也能用），token 只經由 stdin 傳給 curl，不會出現在指令列或記錄中。
+
+### 自動選帳號（`*-auto` 與「建議」）
+
+週額度到期沒用完就浪費了，所以優先用「剩餘週額度 ÷ 距週重置小時數 × 方案倍數」最大的帳號；
+5 小時剩不到 40% 時按比例打折；週剩不到 3% 或 5 小時剩不到 10%（且 30 分鐘內不會重置）的帳號直接排除。
+
+## 開發
+
+```zsh
+app/build.sh                                  # 編譯、安裝並重新啟動 App
+"$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --dump          # 印出抓到的資料
+"$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --render /tmp/x # 把面板與選單列圖示存成 PNG
+```
+
+## 授權
+
+MIT。圖示來自 [LobeHub Icons](https://github.com/lobehub/lobe-icons)（MIT，見 `app/icons/LICENSE-LobeHub.txt`）；
+Claude、Codex、Antigravity 為各自公司的商標，本專案與 Anthropic、OpenAI、Google 無關。

@@ -1,0 +1,16 @@
+{
+  "claude": {
+    "default": "personal",
+    "order": ["personal", "work"],
+    "weights": { "personal": 1, "work": 5 }
+  },
+  "codex": {
+    "default": "personal",
+    "order": ["personal", "work"],
+    "weights": { "personal": 1, "work": 5 }
+  },
+  "agy": {
+    "order": ["personal", "work"],
+    "weights": {}
+  }
+}

@@ -1,0 +1,348 @@
+// 抓用量：直接讀 Keychain / auth.json，用 curl 查 API（走系統憑證庫，公司內部 CA 也能用）。
+// 不依賴任何 CLI 腳本；Claude 的快取檔、agy 的用量記錄與 CLI（claude-usage / agy-account）格式相同、可共用。
+// token 只經過 stdin 傳給 curl（-K -），不出現在指令列，也不寫進任何記錄。
+import Foundation
+
+// MARK: - Shell
+
+struct RunResult { let out: Data; let err: String; let code: Int32 }
+
+/// 執行外部程式；輸出寫到暫存檔（避免孫程序佔住 pipe 卡死），逾時就結束。
+func run(_ path: String, _ args: [String], input: String? = nil, timeout: TimeInterval = 60) -> RunResult {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    p.environment = env
+    p.currentDirectoryURL = URL(fileURLWithPath: home)
+    let tmp = FileManager.default.temporaryDirectory
+    let outURL = tmp.appendingPathComponent(UUID().uuidString), errURL = tmp.appendingPathComponent(UUID().uuidString)
+    FileManager.default.createFile(atPath: outURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    FileManager.default.createFile(atPath: errURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    defer { try? FileManager.default.removeItem(at: outURL); try? FileManager.default.removeItem(at: errURL) }
+    guard let outH = try? FileHandle(forWritingTo: outURL), let errH = try? FileHandle(forWritingTo: errURL) else {
+        return RunResult(out: Data(), err: "無法建立暫存檔", code: -1)
+    }
+    p.standardOutput = outH
+    p.standardError = errH
+    let inPipe = Pipe()
+    p.standardInput = input == nil ? FileHandle.nullDevice : inPipe
+    let done = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in done.signal() }
+    do { try p.run() } catch { return RunResult(out: Data(), err: "\(error.localizedDescription)", code: -1) }
+    if let input {
+        inPipe.fileHandleForWriting.write(Data(input.utf8))
+        try? inPipe.fileHandleForWriting.close()
+    }
+    if done.wait(timeout: .now() + timeout) == .timedOut {
+        p.terminate()
+        _ = done.wait(timeout: .now() + 2)
+        return RunResult(out: Data(), err: "逾時", code: -1)
+    }
+    try? outH.close(); try? errH.close()
+    let out = (try? Data(contentsOf: outURL)) ?? Data()
+    let err = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
+    return RunResult(out: out, err: err.trimmingCharacters(in: .whitespacesAndNewlines), code: p.terminationStatus)
+}
+
+enum Keychain {
+    static func read(_ service: String, account: String? = nil) -> String? {
+        var a = ["find-generic-password", "-s", service]
+        if let account { a += ["-a", account] }
+        let r = run("/usr/bin/security", a + ["-w"], timeout: 15)
+        guard r.code == 0 else { return nil }
+        let s = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+    static func exists(_ service: String) -> Bool {
+        run("/usr/bin/security", ["find-generic-password", "-s", service], timeout: 15).code == 0
+    }
+    /// Keychain 裡符合 `"svce"<blob>="<prefix>名稱"` 的名稱（只讀屬性，不讀密碼）
+    static func services(prefix: String) -> [String] {
+        let r = run("/usr/bin/security", ["dump-keychain"], timeout: 30)
+        let text = String(decoding: r.out, as: UTF8.self)
+        let re = try! NSRegularExpression(pattern: "\"svce\"<blob>=\"" + NSRegularExpression.escapedPattern(for: prefix) + "([^\"]+)\"")
+        let names = re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            Range($0.range(at: 1), in: text).map { String(text[$0]) }
+        }
+        return Array(Set(names)).sorted()
+    }
+}
+
+/// curl：header（含 token）經 stdin 的設定檔傳入。回傳 (HTTP 狀態碼, body, 回應 header)
+func curl(_ url: String, headers: [String: String], body: String? = nil, timeout: Int = 30) -> (code: Int, body: Data, headers: [String: String], err: String) {
+    var cfg = headers.map { "header = \"\($0.key): \($0.value)\"" }
+    if let body { cfg.append("data = \"\(body.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\"") }
+    let hdrFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    defer { try? FileManager.default.removeItem(atPath: hdrFile) }
+    let r = run("/usr/bin/curl", ["-sS", "-m", "\(timeout)", "-K", "-", "-D", hdrFile, "-w", "\n%{http_code}", url],
+                input: cfg.joined(separator: "\n") + "\n", timeout: TimeInterval(timeout + 10))
+    var text = String(decoding: r.out, as: UTF8.self)
+    var code = 0
+    if let nl = text.lastIndex(of: "\n") {
+        code = Int(text[text.index(after: nl)...]) ?? 0
+        text = String(text[..<nl])
+    }
+    var h: [String: String] = [:]
+    if let raw = try? String(contentsOfFile: hdrFile, encoding: .utf8) {
+        for line in raw.split(whereSeparator: \.isNewline) {
+            guard let i = line.firstIndex(of: ":") else { continue }
+            h[line[..<i].trimmingCharacters(in: .whitespaces).lowercased()] = line[line.index(after: i)...].trimmingCharacters(in: .whitespaces)
+        }
+    }
+    return (code, Data(text.utf8), h, r.err)
+}
+
+/// JSONSerialization 不接受 Optional：nil → NSNull
+func orNull<T>(_ v: T?) -> Any { v.map { $0 as Any } ?? NSNull() }
+
+func json(_ d: Data) -> [String: Any]? { try? JSONSerialization.jsonObject(with: d) as? [String: Any] }
+
+/// ISO 8601（可能帶 6 位小數秒）或數字 → epoch 秒
+func epoch(_ v: Any?) -> Double? {
+    if let n = num(v) { return n }
+    guard var s = v as? String, !s.isEmpty else { return nil }
+    if let n = Double(s) { return n }
+    s = s.replacingOccurrences(of: "\\.\\d+", with: "", options: .regularExpression)
+    return ISO8601DateFormatter().date(from: s)?.timeIntervalSince1970
+}
+
+/// Claude / Codex 的窗口：pct = 已用 %。沒有窗口資料 = 目前沒有進行中的窗口（全部剩餘）。
+func usedWin(_ label: String, _ v: Any?) -> Win {
+    guard let d = v as? [String: Any] else { return Win(group: nil, label: label, left: 100, resetsAt: nil) }
+    return Win(group: nil, label: label, left: num(d["pct"]).map { max(0, 100 - $0) }, resetsAt: date(d["resetsAt"]))
+}
+
+func currentName(_ path: String, fallback: String) -> String {
+    let s = (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return s.isEmpty ? fallback : s
+}
+
+// MARK: - Claude Code
+
+enum ClaudeFetch {
+    static let cacheDir = "\(home)/.cache/ai-usage"
+    static let cachePath = "\(cacheDir)/claude-usage.json"
+    static let backoff: TimeInterval = 900
+    static let probeModel = "claude-haiku-5-5"
+
+    static func personal() -> [String: Any] {
+        guard let raw = Keychain.read("Claude Code-credentials"),
+              let cred = json(Data(raw.utf8)), let oauth = cred["claudeAiOauth"] as? [String: Any],
+              let token = oauth["accessToken"] as? String else { return ["error": "找不到 Claude Code 登入"] }
+        let r = curl("https://api.anthropic.com/api/oauth/usage",
+                     headers: ["Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20"])
+        guard r.code == 200, let d = json(r.body) else {
+            return ["error": "HTTP \(r.code)" + (r.code == 401 ? "（token 過期，開一次 claude 會自動更新）" : "")]
+        }
+        var res: [String: Any] = [:]
+        for (key, name) in [("five_hour", "h5"), ("seven_day", "d7")] {
+            if let w = d[key] as? [String: Any], let u = num(w["utilization"]) {
+                res[name] = ["pct": u, "resetsAt": orNull(epoch(w["resets_at"]).map { Int($0) })]
+            }
+        }
+        return res
+    }
+
+    /// setup-token 帳號：送 1 token 的請求，從回應 header 讀使用率
+    static func probe(_ name: String) -> [String: Any] {
+        guard let token = Keychain.read("claude-token-\(name)") else { return ["error": "Keychain 沒有 claude-token-\(name)"] }
+        let payload = #"{"model":"\#(probeModel)","max_tokens":1,"system":"You are Claude Code, Anthropic's official CLI for Claude.","messages":[{"role":"user","content":"hi"}]}"#
+        let r = curl("https://api.anthropic.com/v1/messages",
+                     headers: ["Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20",
+                               "anthropic-version": "2023-06-01", "content-type": "application/json"], body: payload)
+        let p = "anthropic-ratelimit-unified-"
+        guard let status = r.headers[p + "status"] else { return ["error": "HTTP \(r.code) \(r.err)".trimmingCharacters(in: .whitespaces)] }
+        var res: [String: Any] = [:]
+        for (w, key) in [("5h", "h5"), ("7d", "d7")] {
+            if let u = r.headers["\(p)\(w)-utilization"].flatMap(Double.init) {
+                res[key] = ["pct": u * 100, "resetsAt": orNull(epoch(r.headers["\(p)\(w)-reset"]).map { Int($0) })]
+            }
+        }
+        if status != "allowed" { res["status"] = status }
+        return res
+    }
+
+    /// 與 claude-usage 共用的快取（同一個檔案、同一把 flock）。回傳 (結果, 快取時間)
+    static func cached(_ name: String, isDefault: Bool, ttl: TimeInterval) -> ([String: Any], Double?) {
+        let now = Date().timeIntervalSince1970
+        try? FileManager.default.createDirectory(atPath: cacheDir, withIntermediateDirectories: true)
+        let fd = open(cachePath + ".lock", O_CREAT | O_WRONLY, 0o644)
+        if fd >= 0 { flock(fd, LOCK_EX) }
+        defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
+        var cache = FileManager.default.contents(atPath: cachePath).flatMap(json) ?? [:]
+        var e = cache[name] as? [String: Any] ?? [:]
+        let at = num(e["at"])
+        let good = at != nil ? e["r"] as? [String: Any] : nil
+        if let good, let at, now - at < ttl { return (good, at) }
+        if (num(e["backoff_until"]) ?? 0) > now {
+            if let good { return (good, at) }
+            return (["error": "HTTP 429（稍後再查）"], nil)
+        }
+        let r = isDefault ? personal() : probe(name)
+        func save() {
+            if let d = try? JSONSerialization.data(withJSONObject: cache) { try? d.write(to: URL(fileURLWithPath: cachePath)) }
+        }
+        if let err = r["error"] as? String {
+            if err.contains("429") {
+                e["backoff_until"] = now + backoff
+                cache[name] = e
+                save()
+                if let good { return (good, at) }
+            }
+            return (r, nil)
+        }
+        cache[name] = ["at": now, "r": r]
+        save()
+        return (r, nil)
+    }
+
+    static func fetch(_ cfg: ToolConfig, ttl: TimeInterval) -> (available: Bool, accounts: [Account]) {
+        let tokens = Keychain.services(prefix: "claude-token-").filter { $0 != cfg.defaultName }
+        let hasNative = Keychain.exists("Claude Code-credentials")
+        guard hasNative || !tokens.isEmpty else { return (false, []) }
+        let names = cfg.ordered((hasNative ? [cfg.defaultName] : []) + tokens)
+        let current = currentName("\(home)/.claude/.current-account", fallback: cfg.defaultName)
+        let accounts = names.map { n -> Account in
+            let (r, at) = cached(n, isDefault: n == cfg.defaultName, ttl: ttl)
+            var err = r["error"] as? String
+            if err == nil, let s = r["status"] as? String { err = "狀態 \(s)" }
+            let note = at.flatMap { Date().timeIntervalSince1970 - $0 > 90 ? rel(Date(timeIntervalSince1970: $0)) + "前的資料" : nil }
+            return Account(name: n, current: n == current, plan: nil, note: note, error: err,
+                           windows: [usedWin("5h", r["h5"]), usedWin("7d", r["d7"])])
+        }
+        return (true, accounts)
+    }
+}
+
+// MARK: - Codex
+
+enum CodexFetch {
+    static let accountsDir = "\(home)/.codex-accounts"
+
+    static func query(_ dir: String, _ name: String) -> Account? {
+        guard let d = FileManager.default.contents(atPath: "\(dir)/auth.json"), let auth = json(d),
+              let tok = auth["tokens"] as? [String: Any], let access = tok["access_token"] as? String else {
+            return Account(name: name, current: false, plan: nil, note: nil, error: "尚未登入（codex-as \(name) login）", windows: [])
+        }
+        let r = curl("https://chatgpt.com/backend-api/wham/usage",
+                     headers: ["Authorization": "Bearer \(access)", "ChatGPT-Account-Id": tok["account_id"] as? String ?? "",
+                               "User-Agent": "codex-cli"], timeout: 20)
+        guard r.code == 200, let body = json(r.body) else {
+            return Account(name: name, current: false, plan: nil, note: nil,
+                           error: "HTTP \(r.code)" + (r.code == 401 ? "（token 過期，開一次 codex 會自動更新）" : ""), windows: [])
+        }
+        let rl = body["rate_limit"] as? [String: Any] ?? [:]
+        var wins: [String: Win] = [:]
+        // 依窗口長度分類（prolite 的 primary 就是 7 天）
+        for key in ["primary_window", "secondary_window"] {
+            guard let x = rl[key] as? [String: Any], let used = num(x["used_percent"]) else { continue }
+            let label = (num(x["limit_window_seconds"]) ?? 0) <= 6 * 3600 ? "5h" : "7d"
+            wins[label] = Win(group: nil, label: label, left: max(0, 100 - used), resetsAt: date(x["reset_at"]))
+        }
+        let limited = (rl["limit_reached"] as? Bool ?? false) || (rl["allowed"] as? Bool) == false
+        return Account(name: name, current: false, plan: body["plan_type"] as? String, note: nil,
+                       error: limited ? "已達用量上限" : nil, windows: ["5h", "7d"].compactMap { wins[$0] })
+    }
+
+    static func fetch(_ cfg: ToolConfig) -> (available: Bool, accounts: [Account]) {
+        let fm = FileManager.default
+        let extra = ((try? fm.contentsOfDirectory(atPath: accountsDir)) ?? [])
+            .filter { !$0.hasPrefix(".") && $0 != cfg.defaultName }
+            .filter { var dir: ObjCBool = false; return fm.fileExists(atPath: "\(accountsDir)/\($0)", isDirectory: &dir) && dir.boolValue }
+            .sorted()
+        let hasNative = fm.fileExists(atPath: "\(home)/.codex/auth.json")
+        guard hasNative || !extra.isEmpty else { return (false, []) }
+        let current = currentName("\(accountsDir)/.current", fallback: cfg.defaultName)
+        let names = cfg.ordered((hasNative ? [cfg.defaultName] : []) + extra)
+        let accounts = names.compactMap { n -> Account? in
+            guard let a = query(n == cfg.defaultName ? "\(home)/.codex" : "\(accountsDir)/\(n)", n) else { return nil }
+            return Account(name: a.name, current: n == current, plan: a.plan, note: a.note, error: a.error, windows: a.windows)
+        }
+        return (true, accounts)
+    }
+}
+
+// MARK: - Antigravity CLI（agy）
+
+enum AgyFetch {
+    static let slots = ["antigravity-unified", "antigravity"]   // 新版 / 舊版登入位置（service: gemini）
+    static let prefix = "agy-token-"
+    static let cacheDir = "\(home)/.gemini/agy-accounts"        // 與 agy-account 共用
+    static let families = ["Gemini Models": "gemini", "Claude and GPT models": "claude"]
+
+    static var binary: String? {
+        ["\(home)/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func email(_ value: String) -> String? {
+        guard let i = value.firstIndex(of: ":") else { return nil }
+        var b64 = String(value[value.index(after: i)...])
+        b64 += String(repeating: "=", count: (4 - b64.count % 4) % 4)
+        guard let d = Data(base64Encoded: b64), let j = json(d) else { return nil }
+        return j["id_token_email"] as? String
+    }
+
+    /// `agy usage` 的 tab 分隔輸出 → {gemini: {5h: {left, resetsAt}, 7d: …}, claude: …}
+    static func parseUsage(_ text: String) -> [String: [String: [String: Any]]] {
+        var out: [String: [String: [String: Any]]] = [:]
+        for line in text.split(separator: "\n") {
+            let parts = line.components(separatedBy: "\t")
+            guard parts.count >= 3, parts[2].contains("%") else { continue }
+            let famName = parts[0].trimmingCharacters(in: .whitespaces)
+            let fam = families[famName] ?? famName
+            let win = parts[1].contains("Weekly") ? "7d" : parts[1].contains("Five Hour") ? "5h" : parts[1]
+            guard let left = Double(parts[2].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")) else { continue }
+            var w: [String: Any] = ["left": left]
+            if parts.count > 3, let e = epoch(parts[3].trimmingCharacters(in: .whitespaces)) { w["resetsAt"] = Int(e) }
+            out[fam, default: [:]][win] = w
+        }
+        return out
+    }
+
+    static func fetch(_ cfg: ToolConfig) -> (available: Bool, accounts: [Account]) {
+        guard let agy = binary else { return (false, []) }
+        let saved = cfg.ordered(Keychain.services(prefix: prefix))
+        let slotEmail = slots.lazy.compactMap { Keychain.read("gemini", account: $0) }.first.flatMap(email)
+        guard !saved.isEmpty || slotEmail != nil else { return (false, []) }
+        let emails = Dictionary(uniqueKeysWithValues: saved.map { ($0, Keychain.read(prefix + $0).flatMap(email)) })
+        var current = saved.first { emails[$0] != nil && emails[$0]! == slotEmail }
+        var names = saved
+        if current == nil, let e = slotEmail { current = e; names.insert(e, at: 0) }   // 登入了但還沒存成帳號
+        let now = Date().timeIntervalSince1970
+
+        return (true, names.map { n -> Account in
+            var usage: [String: Any] = [:]
+            var note: String?
+            if n == current {
+                let r = run(agy, ["usage"], timeout: 60)
+                let u = parseUsage(String(decoding: r.out, as: UTF8.self))
+                if !u.isEmpty {
+                    usage = u
+                    if saved.contains(n) {   // 與 agy-account record 相同格式
+                        try? FileManager.default.createDirectory(atPath: cacheDir, withIntermediateDirectories: true)
+                        let rec: [String: Any] = ["name": n, "email": orNull(slotEmail), "at": Int(now), "usage": u]
+                        if let d = try? JSONSerialization.data(withJSONObject: rec) {
+                            try? d.write(to: URL(fileURLWithPath: "\(cacheDir)/\(n).json"))
+                        }
+                    }
+                }
+            }
+            if usage.isEmpty, let d = FileManager.default.contents(atPath: "\(cacheDir)/\(n).json"), let rec = json(d) {
+                usage = rec["usage"] as? [String: Any] ?? [:]
+                if let at = num(rec["at"]) { note = rel(Date(timeIntervalSince1970: at)) + "前的記錄" }
+            }
+            func win(_ fam: String, _ group: String, _ label: String) -> Win {
+                let w = (usage[fam] as? [String: Any])?[label] as? [String: Any] ?? [:]
+                var left = num(w["left"]), reset = num(w["resetsAt"])
+                if let r = reset, r <= now { left = 100; reset = nil }   // 已過重置時間 = 全滿
+                return Win(group: group, label: label, left: left, resetsAt: reset.map { Date(timeIntervalSince1970: $0) })
+            }
+            return Account(name: n, current: n == current, plan: saved.contains(n) ? nil : "未存",
+                           note: note, error: usage.isEmpty ? "尚無記錄（用這個帳號開一次 agy）" : nil,
+                           windows: [win("gemini", "Gemini", "5h"), win("gemini", "Gemini", "7d"),
+                                     win("claude", "Claude·GPT", "5h"), win("claude", "Claude·GPT", "7d")])
+        })
+    }
+}
