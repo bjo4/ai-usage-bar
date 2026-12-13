@@ -32,16 +32,50 @@ see every account's 5-hour and weekly quota at a glance, and switch accounts (ke
 
 ## 安裝
 
-需要 macOS 14 以上、python3、Xcode Command Line Tools（`xcode-select --install`）。
+需要 macOS 14 以上與 python3（macOS 內建，或 `xcode-select --install`）。App 同時支援 Apple Silicon 與 Intel。
+
+### 方法一：一行安裝（推薦）
+
+不需要 git 或 Xcode，會下載最新 Release，安裝指令、zsh 函式與選單列 App：
+
+```zsh
+curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/install.sh | zsh
+```
+
+只要指令：`… | zsh -s -- --no-app`；只要 App：`… | zsh -s -- --app-only`。再執行一次同一行就是更新。
+
+### 方法二：Homebrew
+
+```zsh
+brew install bjo4/tap/ai-usage-bar        # 指令＋zsh 函式
+brew install --cask bjo4/tap/ai-usage     # 選單列 App
+```
+
+裝完依提示在 `~/.zshrc` 加上 `source "$(brew --prefix)/share/ai-usage-bar/ai-usage.zsh"`。
+
+### 方法三：只下載 App
+
+到 [Releases](https://github.com/bjo4/ai-usage-bar/releases/latest) 下載 `AI-Usage-<版本>.zip`，解壓縮後拖到「應用程式」。
+App 沒有經過 Apple 公證，第一次開啟請在 Finder 對它按右鍵 →「打開」，或執行：
+
+```zsh
+xattr -dr com.apple.quarantine "/Applications/AI Usage.app"
+```
+
+### 方法四：從原始碼
 
 ```zsh
 git clone https://github.com/bjo4/ai-usage-bar.git ~/Projects/ai-usage-bar
-~/Projects/ai-usage-bar/install.sh
-source ~/.zshrc
+~/Projects/ai-usage-bar/install.sh        # App 會從原始碼編譯（需要 Xcode Command Line Tools）
 ```
 
-`install.sh` 會：把 `bin/` 的指令 symlink 到 `~/.local/bin`、在 `~/.zshrc` 加一行 `source …/shell/ai-usage.zsh`、
-建立設定檔、編譯並安裝 `~/Applications/AI Usage.app`。只要 App 可單獨執行 `app/build.sh`。
+### 解除安裝
+
+```zsh
+curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh | zsh
+```
+
+會移除指令、`~/.zshrc` 裡的 source 行與 App；設定檔與 Keychain 裡的帳號 token 不會刪除。
 
 ## 設定檔
 
@@ -80,6 +114,7 @@ source ~/.zshrc
 
 ```zsh
 app/build.sh                                  # 編譯、安裝並重新啟動 App
+scripts/release.sh                            # 依 VERSION 打 tag、建立 Release、上傳 universal App
 "$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --dump          # 印出抓到的資料
 "$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --render /tmp/x # 把面板與選單列圖示存成 PNG
 ```

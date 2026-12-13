@@ -6,3 +6,4 @@ __pycache__/
 video/node_modules/
 video/frames/
 video/encode
+dist/
