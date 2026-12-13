@@ -29,8 +29,9 @@ done
 [[ $(uname) == Darwin ]] || { echo "只支援 macOS" >&2; exit 1; }
 
 # 從 clone 的資料夾執行 → 用本地檔案；用 curl | zsh 執行 → 下載 Release
-ROOT="${0:A:h}"
-if [[ -f "$ROOT/bin/claude-usage" && -f "$ROOT/shell/ai-usage.zsh" ]]; then
+SCRIPT="${(%):-%x}"   # 用 curl | zsh 執行時不是檔案路徑
+ROOT="${SCRIPT:A:h}"
+if [[ -f "$SCRIPT" && "${SCRIPT:t}" == install.sh && -f "$ROOT/bin/claude-usage" ]]; then
   LOCAL=1
   (( WANT_APP )) && BUILD=1
 else
