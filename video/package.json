@@ -1,0 +1,14 @@
+{
+  "name": "ai-usage-bar-video",
+  "version": "1.0.0",
+  "description": "Intro video rendered frame by frame from intro.html",
+  "scripts": {
+    "render": "node render.mjs frames 30",
+    "encode": "swiftc -O encode.swift -o encode && ./encode frames ../docs/intro.mp4 30 --gif ../docs/intro.gif 11.4 23.6 720 10"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
+  },
+  "private": true
+}

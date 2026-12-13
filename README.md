@@ -6,6 +6,10 @@ macOS 選單列 App ＋ zsh 指令：同時登入多個 **Claude Code**、**Code
 *A macOS menu bar app and zsh helpers for running several Claude Code / Codex / Antigravity CLI accounts:
 see every account's 5-hour and weekly quota at a glance, and switch accounts (keeping the conversation) with one command.*
 
+[![AI Usage Bar 介紹影片](docs/intro.gif)](docs/intro.mp4)
+
+▶ [完整介紹影片（48 秒，MP4）](docs/intro.mp4)
+
 ## 功能
 
 **選單列 App（AI Usage）**
@@ -78,6 +82,15 @@ source ~/.zshrc
 app/build.sh                                  # 編譯、安裝並重新啟動 App
 "$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --dump          # 印出抓到的資料
 "$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --render /tmp/x # 把面板與選單列圖示存成 PNG
+```
+
+### 介紹影片
+
+`video/intro.html` 是用 HTML／CSS 做的動畫，每一格都是時間的函式；`video/render.mjs` 用無頭 Chrome 逐格截圖，
+`video/encode.swift` 用 AVFoundation 編成 MP4、ImageIO 輸出 GIF（不需要 ffmpeg）。影片裡的帳號與數字都是示範資料。
+
+```zsh
+cd video && npm install && npm run render && npm run encode
 ```
 
 ## 授權
