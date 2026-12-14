@@ -1,6 +1,6 @@
 # AI Usage Bar
 
-macOS 選單列 App ＋ zsh 指令：同時登入多個 **Claude Code**、**Codex**、**Antigravity CLI（agy）** 帳號，
+macOS 選單列 App ＋ 終端機指令（macOS、Linux、WSL）：同時登入多個 **Claude Code**、**Codex**、**Antigravity CLI（agy）** 帳號，
 在選單列看每個帳號的 5 小時／7 天額度，額度用完時一個指令換帳號、接續同一段對話。
 
 *A macOS menu bar app and zsh helpers for running several Claude Code / Codex / Antigravity CLI accounts:
@@ -26,6 +26,7 @@ see every account's 5-hour and weekly quota at a glance, and switch accounts (ke
 | `ai-usage watch [秒數]` | 在終端機持續更新的儀表板（預設 60 秒） |
 | `ai-usage statusline --install` | 在 Claude Code 底部狀態列顯示目前帳號與其他帳號用量 |
 | `ai-usage line` | 一行摘要，給 tmux／Starship／p10k 用（`--tmux`、`--ansi`） |
+| `ai-usage log` | 用量記錄：每個帳號這幾天的用量曲線（`--raw` 逐筆、`--csv` 匯出） |
 | `claude-as <帳號> [參數]` | 用指定帳號開 Claude Code，例如 `claude-as work -c` |
 | `claude-alt [參數]` | 換「目前帳號的下一個」開啟（額度用完：`/exit` → `claude-alt -c`） |
 | `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
@@ -66,7 +67,20 @@ App 沒有經過 Apple 公證，第一次開啟請在 Finder 對它按右鍵 →
 xattr -dr com.apple.quarantine "/Applications/AI Usage.app"
 ```
 
-### 方法四：從原始碼
+### 方法四：Linux／WSL（只有指令）
+
+需要 python3.9 以上，用 [uv](https://docs.astral.sh/uv/) 或 pipx 安裝：
+
+```bash
+uv tool install git+https://github.com/bjo4/ai-usage-bar     # 或 pipx install git+https://github.com/bjo4/ai-usage-bar
+echo 'eval "$(ai-usage init bash)"' >> ~/.bashrc              # zsh：ai-usage init zsh，加到 ~/.zshrc
+```
+
+支援 Claude Code 與 Codex（`claude-as`、`codex-alt`…、`ai-usage`、狀態列、用量記錄）；Antigravity 的多帳號切換目前只支援 macOS。
+Claude 原生登入讀 `~/.claude/.credentials.json`；用 `claude-add` 加入的其他帳號 token 存在 `~/.config/ai-usage/tokens/`（權限 600，和 Claude Code 在 Linux 上存登入的方式相同）。
+macOS 也可以用這個方法只裝指令。
+
+### 方法五：從原始碼
 
 ```zsh
 git clone https://github.com/bjo4/ai-usage-bar.git ~/Projects/ai-usage-bar
@@ -118,6 +132,19 @@ ai-usage statusline --install      # 還原：ai-usage statusline --uninstall
 在 Claude Code 底部顯示目前帳號的 5h／7d 用量與其他帳號的用量；目前帳號快用完時提示 `claude-auto -c` 會換到哪個帳號。
 原本設定了別的 statusLine 也沒關係，它會被串在前面照常顯示。
 狀態列不連網：目前帳號的數字直接取自 Claude Code 傳進來的資料，並順手寫進共用快取，所以 App 和 `claude-usage` 也少查一次 API。
+帳號名稱來自 `claude`／`claude-as`／`claude-alt`／`claude-auto` 設定的環境變數；直接執行 claude 執行檔時名稱後面會加「?」，只顯示、不寫入。
+
+**用量記錄**
+
+每次查到用量（`ai-usage`、`*-usage`、選單列 App、Claude Code 狀態列）都會記一筆到
+`~/.local/state/ai-usage/usage-<年-月>.jsonl`；數字沒變時最多每 30 分鐘記一筆。
+
+```zsh
+ai-usage log                       # 每個帳號最近 7 天的 7 天用量曲線、最近 24 小時的 5 小時用量曲線
+ai-usage log --days 30 --tool claude
+ai-usage log --raw                 # 逐筆
+ai-usage log --csv > usage.csv     # 匯出（試算表用）
+```
 
 **tmux／Starship／p10k**
 
@@ -138,7 +165,7 @@ when = true
 
 | 工具 | 帳號存放 | 用量來源 |
 |---|---|---|
-| Claude Code | 原生登入；其他帳號的長效 token 存在 Keychain `claude-token-<名稱>`，以 `CLAUDE_CODE_OAUTH_TOKEN` 開啟。所有帳號共用 `~/.claude`，所以 `-c`／`-r` 可接續其他帳號的對話 | 原生登入查 `/api/oauth/usage`；token 帳號送 1 個 token 的 Haiku 請求，讀回應的 rate-limit header（每次會用到極少量額度） |
+| Claude Code | 原生登入；其他帳號的長效 token 存在 `claude-token-<名稱>`（macOS：Keychain；Linux：`~/.config/ai-usage/tokens/`），以 `CLAUDE_CODE_OAUTH_TOKEN` 開啟。所有帳號共用 `~/.claude`，所以 `-c`／`-r` 可接續其他帳號的對話 | 原生登入查 `/api/oauth/usage`；token 帳號送 1 個 token 的 Haiku 請求，讀回應的 rate-limit header（每次會用到極少量額度） |
 | Codex | `~/.codex-accounts/<名稱>`，只有 `auth.json` 是自己的，其餘 symlink 回 `~/.codex`，以 `CODEX_HOME` 開啟 | `chatgpt.com/backend-api/wham/usage`（與 `/status` 相同，不耗額度） |
 | Antigravity CLI | agy 只有一個登入位置（Keychain `gemini`），切換＝替換那筆；各帳號的副本存在 `agy-token-<名稱>`。**同一時間只能用一個帳號** | `agy usage`（只能查目前帳號；其他帳號顯示最後一次記錄） |
 
@@ -156,7 +183,8 @@ when = true
 
 ```zsh
 app/build.sh                                  # 編譯、安裝並重新啟動 App
-scripts/release.sh                            # 依 VERSION 打 tag、建立 Release、上傳 universal App
+scripts/release.sh                            # 依 VERSION 打 tag、建立 Release、上傳 universal App 與 Python 套件
+uv build                                      # Python 套件（src/ai_usage_bar；bin/ 是從原始碼執行用的包裝）
 "$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --dump          # 印出抓到的資料
 "$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --render /tmp/x # 把面板與選單列圖示存成 PNG
 ```

@@ -119,6 +119,57 @@ func currentName(_ path: String, fallback: String) -> String {
     return s.isEmpty ? fallback : s
 }
 
+// MARK: - 用量記錄（與 Python 的 common.log_usage 同一個檔、同一把鎖、同樣的格式）
+
+enum UsageLog {
+    static let dir = "\(home)/.local/state/ai-usage"
+    static let heartbeat = 1800     // 數字沒變時，最多每 30 分鐘記一筆
+
+    /// h5 / d7：(已用 %, 重置時間)
+    static func record(_ tool: String, _ account: String, family: String? = nil,
+                       h5: (Double, Int?)?, d7: (Double, Int?)?) {
+        guard h5 != nil || d7 != nil else { return }
+        let now = Int(Date().timeIntervalSince1970)
+        var rec: [String: Any] = ["t": now, "tool": tool, "account": account, "src": "app"]
+        if let family { rec["family"] = family }
+        var sig: [Any] = []
+        for (k, w) in [("h5", h5), ("d7", d7)] {
+            guard let w else { sig.append(NSNull()); continue }
+            let p = (w.0 * 10).rounded() / 10
+            rec[k] = p
+            rec[k + "_reset"] = orNull(w.1)
+            sig.append(p)    // 只比已用 %：5 小時窗還沒開始時，回報的重置時間會一直往後推
+        }
+        let key = [tool, account, family].compactMap { $0 }.joined(separator: "/")
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let fd = open("\(dir)/.lock", O_CREAT | O_WRONLY, 0o644)
+        guard fd >= 0 else { return }
+        flock(fd, LOCK_EX)
+        defer { flock(fd, LOCK_UN); close(fd) }
+        var last = FileManager.default.contents(atPath: "\(dir)/last.json").flatMap(json) ?? [:]
+        if let prev = last[key] as? [String: Any], let t = num(prev["t"]), now - Int(t) < heartbeat,
+           (prev["sig"] as? NSArray)?.isEqual(to: sig) == true { return }
+        let month = DateFormatter()
+        month.dateFormat = "yyyy-MM"
+        let path = "\(dir)/usage-\(month.string(from: Date())).jsonl"
+        guard var line = try? JSONSerialization.data(withJSONObject: rec) else { return }
+        line.append(0x0A)
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        guard let fh = FileHandle(forWritingAtPath: path) else { return }
+        fh.seekToEndOfFile()
+        fh.write(line)
+        fh.closeFile()
+        last[key] = ["t": now, "sig": sig]
+        if let d = try? JSONSerialization.data(withJSONObject: last) { try? d.write(to: URL(fileURLWithPath: "\(dir)/last.json")) }
+    }
+
+    /// {"pct", "resetsAt"} 形式的窗口（Claude 快取格式）
+    static func win(_ v: Any?) -> (Double, Int?)? {
+        guard let w = v as? [String: Any], let p = num(w["pct"]) else { return nil }
+        return (p, num(w["resetsAt"]).map { Int($0) })
+    }
+}
+
 // MARK: - Claude Code
 
 enum ClaudeFetch {
@@ -195,6 +246,7 @@ enum ClaudeFetch {
         }
         cache[name] = ["at": now, "r": r]
         save()
+        UsageLog.record("claude", name, h5: UsageLog.win(r["h5"]), d7: UsageLog.win(r["d7"]))
         return (r, nil)
     }
 
@@ -235,12 +287,15 @@ enum CodexFetch {
         }
         let rl = body["rate_limit"] as? [String: Any] ?? [:]
         var wins: [String: Win] = [:]
+        var logged: [String: (Double, Int?)] = [:]
         // 依窗口長度分類（prolite 的 primary 就是 7 天）
         for key in ["primary_window", "secondary_window"] {
             guard let x = rl[key] as? [String: Any], let used = num(x["used_percent"]) else { continue }
             let label = (num(x["limit_window_seconds"]) ?? 0) <= 6 * 3600 ? "5h" : "7d"
             wins[label] = Win(group: nil, label: label, left: max(0, 100 - used), resetsAt: date(x["reset_at"]))
+            logged[label] = (used, num(x["reset_at"]).map { Int($0) })
         }
+        UsageLog.record("codex", name, h5: logged["5h"], d7: logged["7d"])
         let limited = (rl["limit_reached"] as? Bool ?? false) || (rl["allowed"] as? Bool) == false
         return Account(name: name, current: false, plan: body["plan_type"] as? String, note: nil,
                        error: limited ? "已達用量上限" : nil, windows: ["5h", "7d"].compactMap { wins[$0] })
@@ -320,6 +375,13 @@ enum AgyFetch {
                 let u = parseUsage(String(decoding: r.out, as: UTF8.self))
                 if !u.isEmpty {
                     usage = u
+                    for (fam, ws) in u {
+                        func w(_ k: String) -> (Double, Int?)? {
+                            guard let x = ws[k], let left = num(x["left"]) else { return nil }
+                            return (100 - left, num(x["resetsAt"]).map { Int($0) })
+                        }
+                        UsageLog.record("agy", n, family: fam, h5: w("5h"), d7: w("7d"))
+                    }
                     if saved.contains(n) {   // 與 agy-account record 相同格式
                         try? FileManager.default.createDirectory(atPath: cacheDir, withIntermediateDirectories: true)
                         let rec: [String: Any] = ["name": n, "email": orNull(slotEmail), "at": Int(now), "usage": u]

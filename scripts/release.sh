@@ -10,9 +10,10 @@ V="$(cat VERSION)"; TAG="v$V"; REPO="bjo4/ai-usage-bar"
 rm -rf dist; mkdir dist
 app/build.sh --universal --no-open --out dist
 ditto -c -k --sequesterRsrc --keepParent "dist/AI Usage.app" "dist/AI-Usage-$V.zip"
+uv build -q --out-dir dist .        # Python 套件（wheel + sdist）
 git tag -a "$TAG" -m "AI Usage Bar $V"
 git push origin "$TAG"
-gh release create "$TAG" "dist/AI-Usage-$V.zip" --repo "$REPO" --title "AI Usage Bar $V" --notes-file - <<NOTES
+gh release create "$TAG" "dist/AI-Usage-$V.zip" dist/ai_usage_bar-"$V"-py3-none-any.whl dist/ai_usage_bar-"$V".tar.gz --repo "$REPO" --title "AI Usage Bar $V" --notes-file - <<NOTES
 ## 安裝
 
 **一行安裝**（指令＋zsh 函式＋選單列 App，不需要 git 或 Xcode）
@@ -29,8 +30,17 @@ brew install --cask bjo4/tap/ai-usage     # 選單列 App
 **只要 App**：下載下方的 \`AI-Usage-$V.zip\`，解壓縮後拖到「應用程式」。App 沒有經過 Apple 公證，第一次開啟請在 Finder 按右鍵 →「打開」，
 或執行 \`xattr -dr com.apple.quarantine "/Applications/AI Usage.app"\`。
 
-需要 macOS 14 以上；App 同時支援 Apple Silicon 與 Intel。
+**Linux／WSL（只有指令）**
+\`\`\`bash
+uv tool install git+https://github.com/$REPO@$TAG
+echo 'eval "\$(ai-usage init bash)"' >> ~/.bashrc
+\`\`\`
+
+App 需要 macOS 14 以上，同時支援 Apple Silicon 與 Intel。
 NOTES
+if [[ -n $UV_PUBLISH_TOKEN ]]; then
+  uv publish dist/ai_usage_bar-"$V"-py3-none-any.whl dist/ai_usage_bar-"$V".tar.gz && echo "已發佈到 PyPI"
+fi
 echo
 echo "sha256（更新 homebrew-tap 用）："
 echo "  zip     $(shasum -a 256 "dist/AI-Usage-$V.zip" | cut -d' ' -f1)"

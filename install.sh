@@ -26,7 +26,11 @@ while (( $# )); do
     *) echo "未知選項：$1" >&2; exit 1 ;;
   esac; shift
 done
-[[ $(uname) == Darwin ]] || { echo "只支援 macOS" >&2; exit 1; }
+[[ $(uname) == Darwin ]] || {
+  echo "這個安裝程式只支援 macOS。Linux / WSL 請用：" >&2
+  echo "  uv tool install git+https://github.com/$REPO    （或 pipx install git+https://github.com/$REPO）" >&2
+  echo "  echo 'eval \"\$(ai-usage init bash)\"' >> ~/.bashrc" >&2
+  exit 1; }
 
 # 從 clone 的資料夾執行 → 用本地檔案；用 curl | zsh 執行 → 下載 Release
 SCRIPT="${(%):-%x}"   # 用 curl | zsh 執行時不是檔案路徑
@@ -52,7 +56,8 @@ fi
 if (( WANT_CLI )); then
   command -v python3 >/dev/null || { echo "需要 python3（xcode-select --install 或 brew install python）" >&2; exit 1; }
   mkdir -p "$BIN"
-  for f in ai-usage claude-usage codex-usage agy-account aiu_common.py; do
+  rm -f "$BIN/aiu_common.py"   # 1.1.0 以前的檔案
+  for f in ai-usage claude-usage codex-usage agy-account; do
     if [[ -e "$BIN/$f" && ! -L "$BIN/$f" ]]; then
       mv "$BIN/$f" "$BIN/$f.bak"; echo "已備份舊的 $BIN/$f → $f.bak"
     fi

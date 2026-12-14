@@ -10,7 +10,8 @@
 # 工具：claude、codex、agy
 
 # ---- Claude Code -------------------------------------------------------------
-# 原生登入 = 設定檔 claude.default；其他帳號的 token（claude setup-token）存在 Keychain claude-token-<名稱>
+# 原生登入 = 設定檔 claude.default；其他帳號的 token（claude setup-token）存在 claude-token-<名稱>
+# （macOS：Keychain；Linux / WSL：~/.config/ai-usage/tokens/，權限 600）
 # 所有帳號共用 ~/.claude，所以 -c / -r 可以接續其他帳號的對話。
 CLAUDE_ACCOUNT_STATE="$HOME/.claude/.current-account"
 _claude_accounts() { command claude-usage --list; }
@@ -30,8 +31,8 @@ claude-as() {
     AI_USAGE_ACCOUNT="$name" env -u CLAUDE_CODE_OAUTH_TOKEN command claude "$@"; return
   fi
   local token
-  token="$(security find-generic-password -s "claude-token-$name" -w 2>/dev/null)" || {
-    echo "找不到帳號 $name（Keychain: claude-token-$name）。新增：claude-add $name。可用帳號：" >&2
+  token="$(command claude-usage --token "$name" 2>/dev/null)" || {
+    echo "找不到帳號 $name（claude-token-$name）。新增：claude-add $name。可用帳號：" >&2
     _claude_accounts | sed 's/^/  /' >&2; return 1; }
   echo "$name" >| "$CLAUDE_ACCOUNT_STATE"
   AI_USAGE_ACCOUNT="$name" CLAUDE_CODE_OAUTH_TOKEN="$token" command claude "$@"
@@ -40,9 +41,7 @@ claude-add() {   # 新增帳號：執行 claude setup-token 後把 token 貼上�
   [[ -z "$1" ]] && { echo "用法：claude-add <名稱>（先在瀏覽器登入該帳號，執行 claude setup-token 取得 token）" >&2; return 1; }
   local token
   read -rs "token?貼上 $1 的 token（sk-ant-oat…，不會顯示）：" || return 1; echo >&2
-  [[ $token == sk-ant-* && $token != *[\"[:space:]]* ]] || { echo "格式不對，未儲存" >&2; return 1; }
-  print -r -- "add-generic-password -U -s \"claude-token-$1\" -a \"$USER\" -w \"$token\"" | security -i >/dev/null &&
-    echo "已存成 claude-token-$1" >&2
+  print -r -- "$token" | command claude-usage --add "$1"
 }
 claude-alt() {
   local -a accts; accts=(${(f)"$(_claude_accounts)"})
