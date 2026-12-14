@@ -547,7 +547,11 @@ def shell_dir():
     here = os.path.dirname(os.path.abspath(__file__))
     for d in (os.path.join(here, "shell"), os.path.join(here, "..", "..", "shell")):
         if os.path.isdir(d):
-            return os.path.realpath(d)
+            d = os.path.realpath(d)
+            # Homebrew：Cellar/<名稱>/<版本>/ 升級後會變，改用固定的 opt/<名稱>/
+            import re
+            opt = re.sub(r"/Cellar/([^/]+)/[^/]+/", r"/opt/\1/", d)
+            return opt if opt != d and os.path.isdir(opt) else d
     sys.exit("找不到 shell 函式檔")
 
 
