@@ -32,14 +32,19 @@ brew install --cask bjo4/tap/ai-usage     # 選單列 App
 
 **Linux／WSL（只有指令）**
 \`\`\`bash
-uv tool install git+https://github.com/$REPO@$TAG
+uv tool install ai-usage-bar      # 或 pipx install ai-usage-bar
 echo 'eval "\$(ai-usage init bash)"' >> ~/.bashrc
 \`\`\`
 
 App 需要 macOS 14 以上，同時支援 Apple Silicon 與 Intel。
 NOTES
+# PyPI：token 取自 UV_PUBLISH_TOKEN，或 Keychain 的 pypi-token（不會印出來）
+[[ -n $UV_PUBLISH_TOKEN ]] || UV_PUBLISH_TOKEN="$(security find-generic-password -s pypi-token -w 2>/dev/null)"
 if [[ -n $UV_PUBLISH_TOKEN ]]; then
-  uv publish dist/ai_usage_bar-"$V"-py3-none-any.whl dist/ai_usage_bar-"$V".tar.gz && echo "已發佈到 PyPI"
+  UV_PUBLISH_TOKEN="$UV_PUBLISH_TOKEN" uv publish dist/ai_usage_bar-"$V"-py3-none-any.whl dist/ai_usage_bar-"$V".tar.gz &&
+    echo "已發佈到 PyPI：https://pypi.org/project/ai-usage-bar/$V/"
+else
+  echo "沒有 PyPI token（Keychain pypi-token），略過 PyPI" >&2
 fi
 echo
 echo "sha256（更新 homebrew-tap 用）："

@@ -69,12 +69,14 @@ xattr -dr com.apple.quarantine "/Applications/AI Usage.app"
 
 ### 方法四：Linux／WSL（只有指令）
 
-需要 python3.9 以上，用 [uv](https://docs.astral.sh/uv/) 或 pipx 安裝：
+需要 python3.9 以上，從 [PyPI](https://pypi.org/project/ai-usage-bar/) 安裝（[uv](https://docs.astral.sh/uv/) 或 pipx）：
 
 ```bash
-uv tool install git+https://github.com/bjo4/ai-usage-bar     # 或 pipx install git+https://github.com/bjo4/ai-usage-bar
-echo 'eval "$(ai-usage init bash)"' >> ~/.bashrc              # zsh：ai-usage init zsh，加到 ~/.zshrc
+uv tool install ai-usage-bar                       # 或 pipx install ai-usage-bar
+echo 'eval "$(ai-usage init bash)"' >> ~/.bashrc    # zsh：ai-usage init zsh，加到 ~/.zshrc
 ```
+
+更新：`uv tool upgrade ai-usage-bar`（或 `pipx upgrade ai-usage-bar`）。
 
 支援 Claude Code 與 Codex（`claude-as`、`codex-alt`…、`ai-usage`、狀態列、用量記錄）；Antigravity 的多帳號切換目前只支援 macOS。
 Claude 原生登入讀 `~/.claude/.credentials.json`；用 `claude-add` 加入的其他帳號 token 存在 `~/.config/ai-usage/tokens/`（權限 600，和 Claude Code 在 Linux 上存登入的方式相同）。
