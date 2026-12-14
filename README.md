@@ -22,6 +22,10 @@ see every account's 5-hour and weekly quota at a glance, and switch accounts (ke
 
 | 指令 | 作用 |
 |---|---|
+| `ai-usage` | 三個工具所有帳號一張表：長條、時間進度、建議帳號（`--json`） |
+| `ai-usage watch [秒數]` | 在終端機持續更新的儀表板（預設 60 秒） |
+| `ai-usage statusline --install` | 在 Claude Code 底部狀態列顯示目前帳號與其他帳號用量 |
+| `ai-usage line` | 一行摘要，給 tmux／Starship／p10k 用（`--tmux`、`--ansi`） |
 | `claude-as <帳號> [參數]` | 用指定帳號開 Claude Code，例如 `claude-as work -c` |
 | `claude-alt [參數]` | 換「目前帳號的下一個」開啟（額度用完：`/exit` → `claude-alt -c`） |
 | `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
@@ -93,6 +97,43 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 - `order`：`*-alt` 輪替與列表順序
 - `weights`：方案額度倍數（例如 Max 5x = 5），讓 `*-auto` 能比較不同方案；沒寫 = 1
 
+## 終端機
+
+不想裝 App 的話，指令本身就能看到所有資訊（方法一加 `--no-app`，或 Homebrew 只裝 `ai-usage-bar`）。
+
+```zsh
+ai-usage                 # 三個工具所有帳號一張表
+ai-usage watch           # 持續更新，Ctrl-C 離開
+```
+
+▶ 是目前帳號、★ 是 `*-auto` 會選的帳號；長條上的 ┃ 是時間進度（這個窗口過了多久），
+藍色正常、橘色表示用得比時間快、紅色表示用了 90% 以上，和 App 一樣。
+
+**Claude Code 狀態列**
+
+```zsh
+ai-usage statusline --install      # 還原：ai-usage statusline --uninstall
+```
+
+在 Claude Code 底部顯示目前帳號的 5h／7d 用量與其他帳號的用量；目前帳號快用完時提示 `claude-auto -c` 會換到哪個帳號。
+原本設定了別的 statusLine 也沒關係，它會被串在前面照常顯示。
+狀態列不連網：目前帳號的數字直接取自 Claude Code 傳進來的資料，並順手寫進共用快取，所以 App 和 `claude-usage` 也少查一次 API。
+
+**tmux／Starship／p10k**
+
+`ai-usage line` 輸出一行摘要（各工具目前帳號的 5h·7d 已用 %，快取 2 分鐘），例如 `Claude 27·18%  Codex 0·14%  Gemini 0·10%`。
+
+```tmux
+set -g status-right '#(ai-usage line --tmux)'
+```
+
+```toml
+# ~/.config/starship.toml
+[custom.ai_usage]
+command = "ai-usage line"
+when = true
+```
+
 ## 運作方式
 
 | 工具 | 帳號存放 | 用量來源 |
@@ -101,6 +142,7 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 | Codex | `~/.codex-accounts/<名稱>`，只有 `auth.json` 是自己的，其餘 symlink 回 `~/.codex`，以 `CODEX_HOME` 開啟 | `chatgpt.com/backend-api/wham/usage`（與 `/status` 相同，不耗額度） |
 | Antigravity CLI | agy 只有一個登入位置（Keychain `gemini`），切換＝替換那筆；各帳號的副本存在 `agy-token-<名稱>`。**同一時間只能用一個帳號** | `agy usage`（只能查目前帳號；其他帳號顯示最後一次記錄） |
 
+- Claude Code 狀態列（`ai-usage statusline`）會把目前帳號的即時用量寫進同一份快取。
 - Claude 的查詢結果快取在 `~/.cache/ai-usage/claude-usage.json`（App 與指令共用），10 分鐘內不重查；被限流（HTTP 429）後 15 分鐘內不再查，沿用上次的數字。
 - App 每 10 分鐘更新 Claude、每 3 分鐘更新 Codex／Agy。
 - 網路請求一律透過系統的 `curl`（使用系統憑證庫，公司內部 CA 也能用），token 只經由 stdin 傳給 curl，不會出現在指令列或記錄中。

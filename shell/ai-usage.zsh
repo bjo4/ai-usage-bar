@@ -6,6 +6,7 @@
 #   <工具>-alt [參數]         換「目前帳號的下一個」開啟（額度用完時 /exit 後 claude-alt -c 接續對話）
 #   <工具>-auto [參數]        依剩餘額度與重置時間自動挑帳號
 #   <工具>-usage              列出各帳號用量
+#   ai-usage [watch]          三個工具所有帳號一起看（watch = 持續更新）
 # 工具：claude、codex、agy
 
 # ---- Claude Code -------------------------------------------------------------
@@ -14,7 +15,8 @@
 CLAUDE_ACCOUNT_STATE="$HOME/.claude/.current-account"
 _claude_accounts() { command claude-usage --list; }
 _claude_default() { command claude-usage --default; }
-claude() { _claude_default >| "$CLAUDE_ACCOUNT_STATE"; command claude "$@"; }
+# AI_USAGE_ACCOUNT 給 ai-usage statusline 認帳號（同時開多個帳號時，狀態檔只記得最後一個）
+claude() { local d; d="$(_claude_default)"; echo "$d" >| "$CLAUDE_ACCOUNT_STATE"; AI_USAGE_ACCOUNT="$d" command claude "$@"; }
 claude-as() {
   local name="$1"; shift 2>/dev/null
   if [[ -z "$name" ]]; then
@@ -25,14 +27,14 @@ claude-as() {
   fi
   if [[ "$name" == "$(_claude_default)" ]]; then
     echo "$name" >| "$CLAUDE_ACCOUNT_STATE"
-    env -u CLAUDE_CODE_OAUTH_TOKEN command claude "$@"; return
+    AI_USAGE_ACCOUNT="$name" env -u CLAUDE_CODE_OAUTH_TOKEN command claude "$@"; return
   fi
   local token
   token="$(security find-generic-password -s "claude-token-$name" -w 2>/dev/null)" || {
     echo "找不到帳號 $name（Keychain: claude-token-$name）。新增：claude-add $name。可用帳號：" >&2
     _claude_accounts | sed 's/^/  /' >&2; return 1; }
   echo "$name" >| "$CLAUDE_ACCOUNT_STATE"
-  CLAUDE_CODE_OAUTH_TOKEN="$token" command claude "$@"
+  AI_USAGE_ACCOUNT="$name" CLAUDE_CODE_OAUTH_TOKEN="$token" command claude "$@"
 }
 claude-add() {   # 新增帳號：執行 claude setup-token 後把 token 貼上，存進 Keychain
   [[ -z "$1" ]] && { echo "用法：claude-add <名稱>（先在瀏覽器登入該帳號，執行 claude setup-token 取得 token）" >&2; return 1; }

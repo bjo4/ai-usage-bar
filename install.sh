@@ -52,13 +52,13 @@ fi
 if (( WANT_CLI )); then
   command -v python3 >/dev/null || { echo "需要 python3（xcode-select --install 或 brew install python）" >&2; exit 1; }
   mkdir -p "$BIN"
-  for f in claude-usage codex-usage agy-account aiu_common.py; do
+  for f in ai-usage claude-usage codex-usage agy-account aiu_common.py; do
     if [[ -e "$BIN/$f" && ! -L "$BIN/$f" ]]; then
       mv "$BIN/$f" "$BIN/$f.bak"; echo "已備份舊的 $BIN/$f → $f.bak"
     fi
     ln -sf "$ROOT/bin/$f" "$BIN/$f"
   done
-  echo "✓ 指令：claude-usage、codex-usage、agy-account（$BIN）"
+  echo "✓ 指令：ai-usage、claude-usage、codex-usage、agy-account（$BIN）"
 
   if [[ ! -f $CONFIG ]]; then
     mkdir -p "${CONFIG:h}"

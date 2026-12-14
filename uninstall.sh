@@ -3,7 +3,11 @@
 # 不會刪除：設定檔 ~/.config/ai-usage、Keychain 裡的帳號 token、~/.codex-accounts。
 #   curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh | zsh
 BIN="$HOME/.local/bin"
-for f in claude-usage codex-usage agy-account aiu_common.py; do
+# Claude Code 的 statusLine 有用 ai-usage → 先還原成原本的
+if grep -q 'ai-usage.* statusline' "$HOME/.claude/settings.json" 2>/dev/null && [[ -x "$BIN/ai-usage" ]]; then
+  "$BIN/ai-usage" statusline --uninstall
+fi
+for f in ai-usage claude-usage codex-usage agy-account aiu_common.py; do
   [[ -L "$BIN/$f" && "$(readlink "$BIN/$f")" == *ai-usage-bar* ]] && rm -f "$BIN/$f" && echo "已移除 $BIN/$f"
 done
 if grep -q "shell/ai-usage.zsh" "$HOME/.zshrc" 2>/dev/null; then
