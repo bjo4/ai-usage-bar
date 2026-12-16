@@ -188,9 +188,10 @@ def current_name():
         return ""
 
 
-def report(fresh=False):
-    """給 ai-usage 用：同 --json。"""
-    return {"at": int(time.time()), "accounts": collect(discover(), current_name(), 0 if fresh else TTL)}
+def report(fresh=False, ttl=None):
+    """給 ai-usage 用：同 --json。ttl = 快取最多可以多舊（秒），沒給 = 10 分鐘。"""
+    ttl = 0 if fresh else TTL if ttl is None else ttl
+    return {"at": int(time.time()), "accounts": collect(discover(), current_name(), ttl)}
 
 
 def main():

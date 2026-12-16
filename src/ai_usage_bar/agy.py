@@ -247,7 +247,11 @@ def main():
         save_copy(a[1], acct, v)
         print(f"已把 {email_of(v)} 存成 {a[1]}")
     elif cmd in ("switch", "clear"):
+        if cmd == "switch" and len(a) < 2:
+            sys.exit("用法：agy-account switch <名稱>")
         if agy_running():
+            if cmd == "switch" and a[1] == current()[0]:
+                return                       # 已經是這個帳號：登入不用動，可以再開一個
             sys.exit("有 agy 正在執行，先關掉再切換（所有 agy 共用同一個登入）")
         n, e = save_current()
         if n is None and e:
@@ -257,7 +261,7 @@ def main():
                 delete(SERVICE, x)
             print("已清空登入，接著執行 agy login", file=sys.stderr)
             return
-        target = a[1] if len(a) > 1 else sys.exit("用法：agy-account switch <名稱>")
+        target = a[1]
         v = read(PREFIX + target)
         if not v:
             sys.exit(f"沒有帳號 {target}；已存：{', '.join(saved()) or '無'}")

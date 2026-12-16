@@ -28,6 +28,8 @@ see every account's 5-hour and weekly quota at a glance, and switch accounts (ke
 | `ai-usage line` | 一行摘要，給 tmux／Starship／p10k 用（`--tmux`、`--ansi`） |
 | `ai-usage log` | 用量記錄：每個帳號這幾天的用量曲線（`--raw` 逐筆、`--csv` 匯出） |
 | `ai-usage version` | 目前版本，並檢查有沒有新版（見[更新](#更新)） |
+| `ai-auto [參數]` | 三個工具的帳號一起比，開最適合的工具與帳號（見[跨工具](#跨工具ai-auto)） |
+| `ai-usage pick` | 只顯示 `ai-auto` 會選誰和每個帳號的分數，不開啟 |
 | `claude-as <帳號> [參數]` | 用指定帳號開 Claude Code，例如 `claude-as work -c` |
 | `claude-alt [參數]` | 換「目前帳號的下一個」開啟（額度用完：`/exit` → `claude-alt -c`） |
 | `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
@@ -133,6 +135,7 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 - `order`：`*-alt` 輪替與列表順序
 - `weights`：方案額度倍數（例如 Max 5x = 5），讓 `*-auto` 能比較不同方案；沒寫 = 1
 - `update_check`：寫在最上層（和 `claude`、`codex` 同一層），設成 `false` 就不自動檢查新版；沒寫 = 會檢查
+- `auto`：寫在最上層，調整 `ai-auto` 怎麼選（見[跨工具](#跨工具ai-auto)）；沒寫 = 裝了的工具都參與、不加權
 
 ### 帳號改名
 
@@ -218,6 +221,41 @@ when = true
 
 週額度到期沒用完就浪費了，所以優先用「剩餘週額度 ÷ 距週重置小時數 × 方案倍數」最大的帳號；
 5 小時剩不到 40% 時按比例打折；週剩不到 3% 或 5 小時剩不到 10%（且 30 分鐘內不會重置）的帳號直接排除。
+
+### 跨工具（`ai-auto`）
+
+`claude-auto`、`codex-auto`、`agy-auto` 各自只在同一個工具的帳號裡選；`ai-auto` 把三個工具的所有帳號放在一起，
+用同一套評分比，開分數最高的那個（等於幫你執行 `<工具>-as <帳號>`）。所以 Claude 還有額度時也可能開 Codex：
+它的週額度快到期又剩比較多。
+
+```zsh
+ai-usage pick      # 只看會選誰：每個帳號的分數與原因，不開啟
+ai-auto            # 開啟
+```
+
+```
+  10.00  Claude Code  work      ×5  週剩 80%／40h 後重置，5h 剩 90%
+   4.00  Antigravity  work      ×1  週剩 80%／20h 後重置，5h 剩 100%
+   2.00  Codex        personal  ×1  週剩 60%／30h 後重置，5h 剩 95%
+    ✗    Codex        work      週額度剩 1%，50h 後重置
+→ 使用 claude-as work
+```
+
+不同工具的分數要怎麼換算，在設定檔最上層的 `auto` 調整：
+
+```json
+{ "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } } }
+```
+
+- `tools`：哪些工具參與，同分時排前面的優先；沒寫 = `claude`、`codex`、`agy` 裡有安裝的都算
+- `weights`：工具的分數倍數，例如 `"claude": 2` = Claude 的分數乘 2 再比；沒寫 = 1
+
+其他細節：
+
+- 參數原樣傳給被選中的工具，但各工具的參數不一樣（接續對話：`claude`／`agy` 是 `-c`，`codex` 是 `resume --last`），
+  所以要帶參數時先用 `ai-usage pick` 看會選誰，或直接用該工具的 `*-auto`。
+- Antigravity 同時只能登入一個帳號：有 agy 在跑時，只有目前登入的帳號會參與；看哪一組額度同 `agy-auto`（預設 Gemini，`AGY_FAMILY=claude` 改看 Claude／GPT）。
+- bash 版（Linux／WSL）只在 Claude Code 與 Codex 之間選。
 
 ## 開發
 

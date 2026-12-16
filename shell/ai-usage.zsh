@@ -7,6 +7,7 @@
 #   <工具>-auto [參數]        依剩餘額度與重置時間自動挑帳號
 #   <工具>-usage              列出各帳號用量
 #   <工具>-rename <舊名> <新名>  帳號改名（登入資料、設定檔、用量記錄一起改）
+#   ai-auto [參數]            三個工具的帳號一起比，開最適合的工具與帳號（只看不開：ai-usage pick）
 #   ai-usage [watch]          三個工具所有帳號一起看（watch = 持續更新）
 # 工具：claude、codex、agy
 
@@ -152,6 +153,17 @@ agy-add() {   # 新增帳號：存回目前帳號 → 清空 → agy login → �
     [[ -n $prev && $prev != \(* ]] && command agy-account switch "$prev"
     return 1
   fi
+}
+
+# ---- 跨工具 ------------------------------------------------------------------
+# 所有工具的帳號用 *-auto 的評分一起比，開分數最高的那個。參與的工具、工具倍數：設定檔的 auto。
+# 參數原樣傳給被選中的工具，而各工具的參數不一樣（接續對話：claude / agy 是 -c，codex 是 resume --last），
+# 所以帶參數時先用 ai-usage pick 看會選誰，或直接用該工具的 *-auto。
+ai-auto() {
+  local pick; pick="$(command ai-usage pick)" || return 1
+  local tool="${pick%% *}" name="${pick#* }"
+  echo "→ 使用 ${tool}-as $name" >&2
+  "${tool}-as" "$name" "$@"
 }
 
 # ---- Tab 補全 ----------------------------------------------------------------

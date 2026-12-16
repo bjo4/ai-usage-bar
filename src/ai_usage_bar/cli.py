@@ -1,6 +1,7 @@
 """一次看 Claude Code / Codex / Antigravity 所有帳號的用量。
 
   ai-usage [--fresh]               一張表列出所有帳號（--json 輸出 JSON）
+  ai-usage pick [--tools 工具,…]   所有工具的帳號一起比，印出 ai-auto 會開哪個（只看不開）
   ai-usage watch [秒數]            在終端機持續更新（預設 60 秒，最少 30 秒），Ctrl-C 離開
   ai-usage line [--ansi|--tmux]    一行摘要，給 tmux / Starship / p10k 等狀態列用（快取 2 分鐘）
   ai-usage statusline [-- 指令…]   Claude Code 的 statusLine；`--` 後面可接原本的 statusLine 指令，
@@ -12,7 +13,7 @@
   ai-usage init zsh|bash           印出載入 claude-as 等 shell 函式的指令：eval "$(ai-usage init zsh)"
   ai-usage version                 目前版本，並檢查有沒有新版（--version 只印版本，不連網）
 
-表格：▶ 目前帳號　★ *-auto 會選的帳號　┃ 時間進度（這個窗口過了多久）
+表格：▶ 目前帳號　★ 該工具的 *-auto 會選的帳號　┃ 時間進度（這個窗口過了多久）
 顏色：藍 = 正常　橘 = 用得比時間快　紅 = 用了 90% 以上
 
 statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來的資料（同時寫進共用快取，
@@ -22,6 +23,11 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
 
 有新版時，表格最後會多一行提示（一天最多向 GitHub 查一次版本號）。
 關掉：AI_USAGE_NO_UPDATE_CHECK=1，或設定檔最上層加 "update_check": false。
+
+ai-auto（shell 函式）= 開 ai-usage pick 選中的工具與帳號，參數原樣傳過去。評分和 *-auto 一樣，
+只是所有工具放在一起比。設定檔最上層可以加：
+  "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
+tools = 哪些工具參與（沒寫 = 裝了的都算；同分時排前面的優先）；weights = 工具的分數倍數（沒寫 = 1）。
 """
 import fcntl, json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -102,11 +108,11 @@ def cell(w, span, now):
 
 
 # ---- 取資料 --------------------------------------------------------------------
-def report(tool, fresh):
+def report(tool, fresh, claude_ttl=None):
     try:
         if tool == "claude":
             from . import claude
-            return claude.report(fresh)
+            return claude.report(fresh, claude_ttl)
         if tool == "codex":
             from . import codex
             return codex.report()
@@ -124,12 +130,12 @@ def available(tool):
     return IS_MAC and bool(shutil.which("agy"))     # agy 多帳號目前只支援 macOS
 
 
-def fetch(fresh=False):
-    """三個工具一起查，整理成同一種格式：
+def fetch(fresh=False, only=None, claude_ttl=None):
+    """三個工具（或 only 列的那幾個）一起查，整理成同一種格式：
     {tool: {"accounts": [{name, current, plan, error, note, groups: [(標籤, {h5, d7})]}], "best": 名稱}}"""
-    tools = [t for t, _ in TOOLS if available(t)]
-    with ThreadPoolExecutor(len(tools)) as ex:
-        raw = dict(zip(tools, ex.map(lambda t: report(t, fresh), tools)))
+    tools = [t for t, _ in TOOLS if available(t) and (only is None or t in only)]
+    with ThreadPoolExecutor(max(1, len(tools))) as ex:
+        raw = dict(zip(tools, ex.map(lambda t: report(t, fresh, claude_ttl), tools)))
     now = time.time()
     out = {}
     for t in tools:
@@ -160,22 +166,94 @@ def fetch(fresh=False):
     return {"at": int(now), "tools": out}
 
 
-def best(tool, accts, now):
-    """和 *-auto 同一套評分；agy 看 Gemini 額度。"""
+def scores(tool, accts, now, group=0):
+    """和 *-auto 同一套評分：[(帳號, 分數, 說明)]，分數 None = 不可用。
+    agy 每個帳號有兩組額度，group 指定看哪一組（0 = Gemini）。"""
     weights = config(tool)["weights"]
-    top, top_sc = None, None
+    rows = []
     for a in accts:
-        if a["error"] or (a["note"] or "").startswith("⚠") or not a["groups"]:
+        if a["error"]:
+            rows.append((a["name"], None, a["error"]))
             continue
-        g = a["groups"][0][1]
-        if tool == "agy" and not g:
+        if (a["note"] or "").startswith("⚠"):
+            rows.append((a["name"], None, a["note"][1:].strip()))
+            continue
+        g = a["groups"][group][1] if group < len(a["groups"]) else None
+        if g is None or (tool == "agy" and not g):
+            rows.append((a["name"], None, "沒有用量資料" + ("（用這個帳號開一次 agy 就會記錄）" if tool == "agy" else "")))
             continue
         l5, h5 = window_left(g.get("h5"), 5, now)
         l7, h7 = window_left(g.get("d7"), 168, now)
-        sc, _ = score(l5, h5, l7, h7, weights.get(a["name"], 1))
-        if sc is not None and (top_sc is None or sc > top_sc):
-            top, top_sc = a["name"], sc
-    return top
+        rows.append((a["name"], *score(l5, h5, l7, h7, weights.get(a["name"], 1))))
+    return rows
+
+
+def best(tool, accts, now):
+    """該工具的 *-auto 會選的帳號；agy 看 Gemini 額度。"""
+    ok = [r for r in scores(tool, accts, now) if r[1] is not None]
+    return max(ok, key=lambda r: r[1])[0] if ok else None
+
+
+# ---- 跨工具挑選（ai-auto）------------------------------------------------------
+def launchable(tool):
+    """ai-auto 選了就要開得起來：執行檔在 PATH 上；agy 的多帳號切換只支援 macOS。"""
+    return bool(shutil.which(tool)) and (tool != "agy" or IS_MAC)
+
+
+def pick(a):
+    """所有工具的帳號一起比。說明印到 stderr，「工具 帳號」印到 stdout（給 ai-auto 用）；沒有可用的 → exit 1。"""
+    known = [t for t, _ in TOOLS]
+    cfg = config("auto")
+    want = cfg.get("tools") or known
+    if not isinstance(want, list):
+        sys.exit('設定檔的 auto.tools 要是陣列，例如 ["claude", "codex"]')
+    bad = [t for t in want if t not in known]
+    if bad:
+        print(f"設定檔 auto.tools 有不認得的工具：{'、'.join(map(str, bad))}（可用：{'、'.join(known)}）", file=sys.stderr)
+    if "--tools" in a:                                 # shell 函式能開的工具（bash 版沒有 agy-as）
+        i = a.index("--tools")
+        only = a[i + 1].split(",") if i + 1 < len(a) else sys.exit("用法：ai-usage pick --tools claude,codex")
+        want = [t for t in want if t in only]
+    tools = [t for i, t in enumerate(want) if t in known and t not in want[:i]]
+    missing = [t for t in tools if not launchable(t)]
+    tools = [t for t in tools if t not in missing]
+    if not tools:
+        sys.exit("沒有可以開的工具" + (f"（找不到指令：{'、'.join(missing)}）" if missing else ""))
+
+    data = fetch(fresh="--fresh" in a, only=tools, claude_ttl=120)["tools"]
+    now = time.time()
+    title = dict(TOOLS)
+    agy_group = 1 if os.environ.get("AGY_FAMILY") == "claude" else 0
+    rows = []                                          # (工具, 帳號, 分數, 說明)
+    for t in tools:
+        d = data.get(t) or {"accounts": [], "error": "查詢失敗"}
+        if d.get("error"):
+            rows.append((t, "", None, d["error"]))
+            continue
+        tw = cfg["weights"].get(t, 1) if isinstance(cfg["weights"], dict) else 1
+        tw = tw if isinstance(tw, (int, float)) and not isinstance(tw, bool) and tw >= 0 else 1
+        locked = None
+        if t == "agy":                                 # 所有 agy 共用一個登入：有 agy 在跑就不能換帳號
+            from . import agy
+            if agy.agy_running():
+                locked = {x["name"] for x in d["accounts"] if not x["current"]}
+        for name, sc, why in scores(t, d["accounts"], now, agy_group if t == "agy" else 0):
+            if sc is not None and locked and name in locked:
+                sc, why = None, "有 agy 正在執行，不能換帳號"
+            elif sc is not None and tw != 1:
+                sc, why = sc * tw, f"{why}，{title[t]} ×{tw:g}"
+            rows.append((t, name, sc, why))
+
+    rows.sort(key=lambda r: -(r[2] if r[2] is not None else -1))     # 同分照 tools、帳號原本的順序
+    wt = max(width(title[r[0]]) for r in rows) + 2 if rows else 0
+    wn = max([width(r[1]) for r in rows] + [0]) + 2
+    for t, name, sc, why in rows:
+        print(f"  {'  ✗  ' if sc is None else f'{sc:5.2f}'}  {pad(title[t], wt)}{pad(name, wn)}{why}", file=sys.stderr)
+    ok = [r for r in rows if r[2] is not None]
+    if not ok:
+        print("沒有可用的帳號", file=sys.stderr)
+        sys.exit(1)
+    print(ok[0][0], ok[0][1])
 
 
 def save_overview(data):
@@ -586,6 +664,8 @@ def main():
         return statusline(a[1:])
     if cmd == "log":
         return show_log(a[1:])
+    if cmd == "pick":
+        return pick(a[1:])
     if cmd == "init":
         return init(a[1:])
     if cmd == "line":
