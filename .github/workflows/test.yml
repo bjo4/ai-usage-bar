@@ -17,17 +17,13 @@ concurrency:
 # claude / codex / agy / curl (tests/fakebin). See tests/run.sh.
 jobs:
   linux:
-    name: Linux · Python ${{ matrix.python }}
+    name: Linux · Python 3.13
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.9", "3.13"]          # 3.9 is the oldest supported version
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.13"
       - name: Install zsh, fish and pytest
         run: |
           sudo apt-get update -qq
@@ -35,6 +31,24 @@ jobs:
           python -m pip install -q pytest
       - name: Unit and end-to-end tests (zsh, bash, fish)
         run: tests/run.sh
+
+  # 3.9 is the oldest supported version (the python3 that comes with macOS). The runner images no longer
+  # offer it, so this job runs in the official Python 3.9 image.
+  linux-oldest:
+    name: Linux · Python 3.9 (oldest supported)
+    runs-on: ubuntu-latest
+    container: python:3.9-slim
+    steps:
+      - name: Install git, zsh, fish and pytest
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git zsh fish procps
+          python -m pip install -q --root-user-action=ignore pytest
+      - uses: actions/checkout@v7
+      - name: Unit and end-to-end tests (zsh, bash, fish)
+        run: |
+          python3 --version
+          tests/run.sh
 
   macos:
     name: macOS · commands and menu bar app
