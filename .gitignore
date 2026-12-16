@@ -7,3 +7,4 @@ video/node_modules/
 video/frames/
 video/encode
 dist/
+.pytest_cache/

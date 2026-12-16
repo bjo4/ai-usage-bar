@@ -1,6 +1,6 @@
 // 抓用量：直接讀 Keychain / auth.json，用 curl 查 API（走系統憑證庫，公司內部 CA 也能用）。
 // 不依賴任何 CLI 腳本；Claude 的快取檔、agy 的用量記錄與 CLI（claude-usage / agy-account）格式相同、可共用。
-// token 只經過 stdin 傳給 curl（-K -），不出現在指令列，也不寫進任何記錄。
+// token 只經過 stdin 傳給 curl（-K -），不出現在指令列，也不寫進任何記錄（指令那邊的 common.curl 也是）。
 import Foundation
 
 // MARK: - Shell
@@ -22,7 +22,7 @@ func run(_ path: String, _ args: [String], input: String? = nil, timeout: TimeIn
     FileManager.default.createFile(atPath: errURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
     defer { try? FileManager.default.removeItem(at: outURL); try? FileManager.default.removeItem(at: errURL) }
     guard let outH = try? FileHandle(forWritingTo: outURL), let errH = try? FileHandle(forWritingTo: errURL) else {
-        return RunResult(out: Data(), err: "無法建立暫存檔", code: -1)
+        return RunResult(out: Data(), err: L("無法建立暫存檔", "cannot create a temporary file"), code: -1)
     }
     p.standardOutput = outH
     p.standardError = errH
@@ -38,7 +38,7 @@ func run(_ path: String, _ args: [String], input: String? = nil, timeout: TimeIn
     if done.wait(timeout: .now() + timeout) == .timedOut {
         p.terminate()
         _ = done.wait(timeout: .now() + 2)
-        return RunResult(out: Data(), err: "逾時", code: -1)
+        return RunResult(out: Data(), err: L("逾時", "timed out"), code: -1)
     }
     try? outH.close(); try? errH.close()
     let out = (try? Data(contentsOf: outURL)) ?? Data()
@@ -72,8 +72,15 @@ enum Keychain {
 
 /// curl：header（含 token）經 stdin 的設定檔傳入。回傳 (HTTP 狀態碼, body, 回應 header)
 func curl(_ url: String, headers: [String: String], body: String? = nil, timeout: Int = 30) -> (code: Int, body: Data, headers: [String: String], err: String) {
-    var cfg = headers.map { "header = \"\($0.key): \($0.value)\"" }
-    if let body { cfg.append("data = \"\(body.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\"") }
+    // 設定檔的字串：\ 和 " 要跳脫；換行會變成另一行設定，所以直接拒絕
+    func quoted(_ s: String) -> String {
+        "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+    if headers.contains(where: { ($0.key + $0.value).contains(where: \.isNewline) }) {
+        return (0, Data(), [:], "header contains a line break")
+    }
+    var cfg = headers.map { "header = " + quoted("\($0.key): \($0.value)") }
+    if let body { cfg.append("data = " + quoted(body)) }
     let hdrFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     defer { try? FileManager.default.removeItem(atPath: hdrFile) }
     let r = run("/usr/bin/curl", ["-sS", "-m", "\(timeout)", "-K", "-", "-D", hdrFile, "-w", "\n%{http_code}", url],
@@ -92,6 +99,28 @@ func curl(_ url: String, headers: [String: String], body: String? = nil, timeout
         }
     }
     return (code, Data(text.utf8), h, r.err)
+}
+
+/// 同時執行（各自連網，互不等待），結果照原本的順序
+func concurrentMap<T, R>(_ items: [T], _ work: (T) -> R) -> [R] {
+    guard items.count > 1 else { return items.map(work) }
+    var out = [R?](repeating: nil, count: items.count)
+    let lock = NSLock()
+    DispatchQueue.concurrentPerform(iterations: items.count) { i in
+        let r = work(items[i])
+        lock.lock(); out[i] = r; lock.unlock()
+    }
+    return out.map { $0! }
+}
+
+/// 握著檔案鎖（flock，與 Python 那邊同一把）執行 body
+func locked<T>(_ path: String, _ body: () -> T) -> T {
+    try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                             withIntermediateDirectories: true)
+    let fd = open(path, O_CREAT | O_WRONLY, 0o644)
+    if fd >= 0 { flock(fd, LOCK_EX) }
+    defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
+    return body()
 }
 
 /// JSONSerialization 不接受 Optional：nil → NSNull
@@ -160,7 +189,9 @@ enum UsageLog {
         fh.write(line)
         fh.closeFile()
         last[key] = ["t": now, "sig": sig]
-        if let d = try? JSONSerialization.data(withJSONObject: last) { try? d.write(to: URL(fileURLWithPath: "\(dir)/last.json")) }
+        if let d = try? JSONSerialization.data(withJSONObject: last) {
+            try? d.write(to: URL(fileURLWithPath: "\(dir)/last.json"), options: .atomic)
+        }
     }
 
     /// {"pct", "resetsAt"} 形式的窗口（Claude 快取格式）
@@ -181,11 +212,14 @@ enum ClaudeFetch {
     static func personal() -> [String: Any] {
         guard let raw = Keychain.read("Claude Code-credentials"),
               let cred = json(Data(raw.utf8)), let oauth = cred["claudeAiOauth"] as? [String: Any],
-              let token = oauth["accessToken"] as? String else { return ["error": "找不到 Claude Code 登入"] }
+              let token = oauth["accessToken"] as? String else {
+            return ["error": L("找不到 Claude Code 登入（先執行 claude 登入）", "No Claude Code login found (run claude and sign in first)")]
+        }
         let r = curl("https://api.anthropic.com/api/oauth/usage",
                      headers: ["Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20"])
         guard r.code == 200, let d = json(r.body) else {
-            return ["error": "HTTP \(r.code)" + (r.code == 401 ? "（token 過期，開一次 claude 會自動更新）" : "")]
+            return ["error": "HTTP \(r.code)" + (r.code == 401 ? L("（token 過期，開一次 claude 會自動更新）",
+                                                               " (token expired; start claude once to refresh it)") : "")]
         }
         var res: [String: Any] = [:]
         for (key, name) in [("five_hour", "h5"), ("seven_day", "d7")] {
@@ -198,7 +232,9 @@ enum ClaudeFetch {
 
     /// setup-token 帳號：送 1 token 的請求，從回應 header 讀使用率
     static func probe(_ name: String) -> [String: Any] {
-        guard let token = Keychain.read("claude-token-\(name)") else { return ["error": "Keychain 沒有 claude-token-\(name)"] }
+        guard let token = Keychain.read("claude-token-\(name)") else {
+            return ["error": L("沒有 claude-token-\(name)（claude-add \(name)）", "No claude-token-\(name) (run claude-add \(name))")]
+        }
         let payload = #"{"model":"\#(probeModel)","max_tokens":1,"system":"You are Claude Code, Anthropic's official CLI for Claude.","messages":[{"role":"user","content":"hi"}]}"#
         let r = curl("https://api.anthropic.com/v1/messages",
                      headers: ["Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20",
@@ -215,39 +251,63 @@ enum ClaudeFetch {
         return res
     }
 
-    /// 與 claude-usage 共用的快取（同一個檔案、同一把 flock）。回傳 (結果, 快取時間)
-    static func cached(_ name: String, isDefault: Bool, ttl: TimeInterval) -> ([String: Any], Double?) {
+    // 快取與 claude-usage 共用（同一個檔案、同樣的鎖，見 claude.py）。兩種鎖：
+    // - 資料鎖 cachePath.lock：只在讀、寫快取檔的那一下握著。Claude Code 的狀態列每次更新也要拿這把鎖，
+    //   所以連網時不能握著它，否則查詢的那幾秒狀態列會卡住。
+    // - 查詢鎖（每個帳號一把）：連網查詢的期間握著，讓同一個帳號同時只有一個行程去查；
+    //   其他行程等它查完、直接用它寫進快取的結果。
+    static var dataLock: String { cachePath + ".lock" }
+    static func queryLock(_ name: String) -> String {
+        "\(cacheDir)/claude-query-\(name.replacingOccurrences(of: "/", with: "_")).lock"
+    }
+    static func readCache() -> [String: Any] { FileManager.default.contents(atPath: cachePath).flatMap(json) ?? [:] }
+    static func writeCache(_ cache: [String: Any]) {
+        if let d = try? JSONSerialization.data(withJSONObject: cache) {
+            try? d.write(to: URL(fileURLWithPath: cachePath), options: .atomic)
+        }
+    }
+
+    /// 不用連網就有答案 → (結果, 快取時間)；需要重查 → nil
+    static func peek(_ name: String, ttl: TimeInterval) -> ([String: Any], Double?)? {
         let now = Date().timeIntervalSince1970
-        try? FileManager.default.createDirectory(atPath: cacheDir, withIntermediateDirectories: true)
-        let fd = open(cachePath + ".lock", O_CREAT | O_WRONLY, 0o644)
-        if fd >= 0 { flock(fd, LOCK_EX) }
-        defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
-        var cache = FileManager.default.contents(atPath: cachePath).flatMap(json) ?? [:]
-        var e = cache[name] as? [String: Any] ?? [:]
+        let e = locked(dataLock) { readCache()[name] as? [String: Any] ?? [:] }
         let at = num(e["at"])
         let good = at != nil ? e["r"] as? [String: Any] : nil
         if let good, let at, now - at < ttl { return (good, at) }
         if (num(e["backoff_until"]) ?? 0) > now {
             if let good { return (good, at) }
-            return (["error": "HTTP 429（稍後再查）"], nil)
+            return (["error": L("HTTP 429（稍後再查）", "HTTP 429 (retry later)")], nil)
         }
-        let r = isDefault ? personal() : probe(name)
-        func save() {
-            if let d = try? JSONSerialization.data(withJSONObject: cache) { try? d.write(to: URL(fileURLWithPath: cachePath)) }
-        }
-        if let err = r["error"] as? String {
-            if err.contains("429") {
+        return nil
+    }
+
+    /// 回傳 (結果, 快取時間或 nil)。成功的結果寫入快取；被 429 時改用上次成功的結果。
+    static func cached(_ name: String, isDefault: Bool, ttl: TimeInterval) -> ([String: Any], Double?) {
+        if let hit = peek(name, ttl: ttl) { return hit }
+        return locked(queryLock(name)) { () -> ([String: Any], Double?) in
+            if let hit = peek(name, ttl: ttl) { return hit }       // 等查詢鎖的時候，別的行程可能已經查好了
+            let r = isDefault ? personal() : probe(name)
+            let now = Date().timeIntervalSince1970
+            let failed = r["error"] as? String
+            let stale = locked(dataLock) { () -> ([String: Any], Double?)? in
+                var cache = readCache()
+                var e = cache[name] as? [String: Any] ?? [:]
+                guard let failed else {
+                    cache[name] = ["at": now, "r": r]
+                    writeCache(cache)
+                    return nil
+                }
+                guard failed.contains("429") else { return nil }
                 e["backoff_until"] = now + backoff
                 cache[name] = e
-                save()
-                if let good { return (good, at) }
+                writeCache(cache)
+                if let at = num(e["at"]), let good = e["r"] as? [String: Any] { return (good, at) }
+                return nil
             }
+            if let stale { return stale }
+            if failed == nil { UsageLog.record("claude", name, h5: UsageLog.win(r["h5"]), d7: UsageLog.win(r["d7"])) }
             return (r, nil)
         }
-        cache[name] = ["at": now, "r": r]
-        save()
-        UsageLog.record("claude", name, h5: UsageLog.win(r["h5"]), d7: UsageLog.win(r["d7"]))
-        return (r, nil)
     }
 
     static func fetch(_ cfg: ToolConfig, ttl: TimeInterval) -> (available: Bool, accounts: [Account]) {
@@ -256,11 +316,15 @@ enum ClaudeFetch {
         guard hasNative || !tokens.isEmpty else { return (false, []) }
         let names = cfg.ordered((hasNative ? [cfg.defaultName] : []) + tokens)
         let current = currentName("\(home)/.claude/.current-account", fallback: cfg.defaultName)
-        let accounts = names.map { n -> Account in
+        let accounts = concurrentMap(names) { n -> Account in      // 帳號之間同時查
             let (r, at) = cached(n, isDefault: n == cfg.defaultName, ttl: ttl)
             var err = r["error"] as? String
-            if err == nil, let s = r["status"] as? String { err = "狀態 \(s)" }
-            let note = at.flatMap { Date().timeIntervalSince1970 - $0 > 90 ? rel(Date(timeIntervalSince1970: $0)) + "前的資料" : nil }
+            if err == nil, let s = r["status"] as? String { err = L("狀態 \(s)", "status \(s)") }
+            let note = at.flatMap { t -> String? in
+                guard Date().timeIntervalSince1970 - t > 90 else { return nil }
+                let age = rel(Date(timeIntervalSince1970: t))
+                return L("\(age)前的資料", "data from \(age) ago")
+            }
             return Account(name: n, current: n == current, plan: nil, note: note, error: err,
                            windows: [usedWin("5h", r["h5"]), usedWin("7d", r["d7"])])
         }
@@ -276,14 +340,17 @@ enum CodexFetch {
     static func query(_ dir: String, _ name: String) -> Account? {
         guard let d = FileManager.default.contents(atPath: "\(dir)/auth.json"), let auth = json(d),
               let tok = auth["tokens"] as? [String: Any], let access = tok["access_token"] as? String else {
-            return Account(name: name, current: false, plan: nil, note: nil, error: "尚未登入（codex-as \(name) login）", windows: [])
+            return Account(name: name, current: false, plan: nil, note: nil,
+                           error: L("尚未登入（codex-as \(name) login）", "Not signed in (run codex-as \(name) login)"), windows: [])
         }
         let r = curl("https://chatgpt.com/backend-api/wham/usage",
                      headers: ["Authorization": "Bearer \(access)", "ChatGPT-Account-Id": tok["account_id"] as? String ?? "",
                                "User-Agent": "codex-cli"], timeout: 20)
         guard r.code == 200, let body = json(r.body) else {
             return Account(name: name, current: false, plan: nil, note: nil,
-                           error: "HTTP \(r.code)" + (r.code == 401 ? "（token 過期，開一次 codex 會自動更新）" : ""), windows: [])
+                           error: "HTTP \(r.code)" + (r.code == 401 ? L("（token 過期，開一次 codex 會自動更新）",
+                                                                     " (token expired; start codex once to refresh it)") : ""),
+                           windows: [])
         }
         let rl = body["rate_limit"] as? [String: Any] ?? [:]
         var wins: [String: Win] = [:]
@@ -298,7 +365,8 @@ enum CodexFetch {
         UsageLog.record("codex", name, h5: logged["5h"], d7: logged["7d"])
         let limited = (rl["limit_reached"] as? Bool ?? false) || (rl["allowed"] as? Bool) == false
         return Account(name: name, current: false, plan: body["plan_type"] as? String, note: nil,
-                       error: limited ? "已達用量上限" : nil, windows: ["5h", "7d"].compactMap { wins[$0] })
+                       error: limited ? L("已達用量上限", "usage limit reached") : nil,
+                       windows: ["5h", "7d"].compactMap { wins[$0] })
     }
 
     static func fetch(_ cfg: ToolConfig) -> (available: Bool, accounts: [Account]) {
@@ -311,11 +379,11 @@ enum CodexFetch {
         guard hasNative || !extra.isEmpty else { return (false, []) }
         let current = currentName("\(accountsDir)/.current", fallback: cfg.defaultName)
         let names = cfg.ordered((hasNative ? [cfg.defaultName] : []) + extra)
-        let accounts = names.compactMap { n -> Account? in
+        let accounts = concurrentMap(names) { n -> Account? in     // 帳號之間同時查
             guard let a = query(n == cfg.defaultName ? "\(home)/.codex" : "\(accountsDir)/\(n)", n) else { return nil }
             return Account(name: a.name, current: n == current, plan: a.plan, note: a.note, error: a.error, windows: a.windows)
         }
-        return (true, accounts)
+        return (true, accounts.compactMap { $0 })
     }
 }
 
@@ -386,14 +454,17 @@ enum AgyFetch {
                         try? FileManager.default.createDirectory(atPath: cacheDir, withIntermediateDirectories: true)
                         let rec: [String: Any] = ["name": n, "email": orNull(slotEmail), "at": Int(now), "usage": u]
                         if let d = try? JSONSerialization.data(withJSONObject: rec) {
-                            try? d.write(to: URL(fileURLWithPath: "\(cacheDir)/\(n).json"))
+                            try? d.write(to: URL(fileURLWithPath: "\(cacheDir)/\(n).json"), options: .atomic)
                         }
                     }
                 }
             }
             if usage.isEmpty, let d = FileManager.default.contents(atPath: "\(cacheDir)/\(n).json"), let rec = json(d) {
                 usage = rec["usage"] as? [String: Any] ?? [:]
-                if let at = num(rec["at"]) { note = rel(Date(timeIntervalSince1970: at)) + "前的記錄" }
+                if let at = num(rec["at"]) {
+                    let age = rel(Date(timeIntervalSince1970: at))
+                    note = L("\(age)前的記錄", "recorded \(age) ago")
+                }
             }
             func win(_ fam: String, _ group: String, _ label: String) -> Win {
                 let w = (usage[fam] as? [String: Any])?[label] as? [String: Any] ?? [:]
@@ -401,8 +472,9 @@ enum AgyFetch {
                 if let r = reset, r <= now { left = 100; reset = nil }   // 已過重置時間 = 全滿
                 return Win(group: group, label: label, left: left, resetsAt: reset.map { Date(timeIntervalSince1970: $0) })
             }
-            return Account(name: n, current: n == current, plan: saved.contains(n) ? nil : "未存",
-                           note: note, error: usage.isEmpty ? "尚無記錄（用這個帳號開一次 agy）" : nil,
+            return Account(name: n, current: n == current, plan: saved.contains(n) ? nil : L("未存", "unsaved"),
+                           note: note,
+                           error: usage.isEmpty ? L("尚無記錄（用這個帳號開一次 agy）", "no record yet (start agy once with this account)") : nil,
                            windows: [win("gemini", "Gemini", "5h"), win("gemini", "Gemini", "7d"),
                                      win("claude", "Claude·GPT", "5h"), win("claude", "Claude·GPT", "7d")])
         })

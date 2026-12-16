@@ -1,127 +1,162 @@
 # AI Usage Bar
 
-macOS 選單列 App ＋ 終端機指令（macOS、Linux、WSL）：同時登入多個 **Claude Code**、**Codex**、**Antigravity CLI（agy）** 帳號，
-在選單列看每個帳號的 5 小時／7 天額度，額度用完時一個指令換帳號、接續同一段對話。
+[![tests](https://github.com/bjo4/ai-usage-bar/actions/workflows/test.yml/badge.svg)](https://github.com/bjo4/ai-usage-bar/actions/workflows/test.yml)
+[![PyPI](https://img.shields.io/pypi/v/ai-usage-bar)](https://pypi.org/project/ai-usage-bar/)
 
-*A macOS menu bar app and zsh helpers for running several Claude Code / Codex / Antigravity CLI accounts:
-see every account's 5-hour and weekly quota at a glance, and switch accounts (keeping the conversation) with one command.*
+English | [繁體中文](README.zh-TW.md)
 
-[![AI Usage Bar 介紹影片](docs/intro.gif)](docs/intro.mp4)
+Use several **Claude Code**, **Codex** and **Antigravity CLI (agy)** accounts side by side. A macOS menu bar
+app and a set of terminal commands (macOS, Linux, WSL) show the 5-hour and weekly quota of every account, and
+one command reopens the tool with another account when the current one runs out, continuing the same
+conversation.
 
-▶ [完整介紹影片（48 秒，MP4）](docs/intro.mp4)
+[![AI Usage Bar intro video](docs/intro.gif)](docs/intro.mp4)
 
-## 功能
+▶ [Intro video (48 seconds, MP4; captions in Chinese)](docs/intro.mp4)
 
-**選單列 App（AI Usage）**
-- 每個工具一個官方 logo，外圈是目前帳號的剩餘額度（5h 與 7d 較少者）
-- 點開面板：每個帳號的 5h／7d 已用 %、距重置時間；白線標出窗口時間進度，用得比時間快會變橘色
-- 標出「使用中」與「建議」帳號（與 `*-auto` 相同評分）；滑鼠移到帳號上可直接在終端機開啟
-- 不依賴 CLI 腳本，直接讀 Keychain／`auth.json` 查詢；登入時啟動可在齒輪選單開關
+## Features
 
-**指令（zsh）**
+**Menu bar app (AI Usage)**
+- One logo per tool; the ring around it is the quota left on the current account (the smaller of 5-hour and
+  weekly).
+- The panel lists every account: 5-hour and weekly usage and the time until each resets. A white line marks
+  how much of the window has passed; the bar turns orange when quota is being used faster than time passes.
+- Marks the account "in use" and the "suggested" one (same scoring as `*-auto`). Hover over an account to
+  open it in a terminal.
+- Does not need the commands: it reads the Keychain and `auth.json` itself. "Open at login" is in the gear
+  menu.
 
-| 指令 | 作用 |
+**Commands (zsh, bash, fish)**
+
+| Command | What it does |
 |---|---|
-| `ai-usage` | 三個工具所有帳號一張表：長條、時間進度、建議帳號（`--json`） |
-| `ai-usage watch [秒數]` | 在終端機持續更新的儀表板（預設 60 秒） |
-| `ai-usage statusline --install` | 在 Claude Code 底部狀態列顯示目前帳號與其他帳號用量 |
-| `ai-usage line` | 一行摘要，給 tmux／Starship／p10k 用（`--tmux`、`--ansi`） |
-| `ai-usage log` | 用量記錄：每個帳號這幾天的用量曲線（`--raw` 逐筆、`--csv` 匯出） |
-| `ai-usage version` | 目前版本，並檢查有沒有新版（見[更新](#更新)） |
-| `ai-auto [參數]` | 三個工具的帳號一起比，開最適合的工具與帳號（見[跨工具](#跨工具ai-auto)） |
-| `ai-usage pick` | 只顯示 `ai-auto` 會選誰和每個帳號的分數，不開啟 |
-| `claude-as <帳號> [參數]` | 用指定帳號開 Claude Code，例如 `claude-as work -c` |
-| `claude-alt [參數]` | 換「目前帳號的下一個」開啟（額度用完：`/exit` → `claude-alt -c`） |
-| `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
-| `claude-usage` | 列出各帳號用量（`--json`、`--pick`、`--fresh`） |
-| `claude-add <名稱>` | 新增帳號（貼上 `claude setup-token` 產生的 token） |
-| `claude-rename <舊名> <新名>` | 帳號改名（登入資料、設定檔、用量記錄一起改，見[帳號改名](#帳號改名)） |
-| `codex-as / codex-alt / codex-auto / codex-usage / codex-rename` | Codex 版本；新增帳號：`codex-as <名稱> login` |
-| `agy-as / agy-alt / agy-auto / agy-usage / agy-add / agy-rename` | Antigravity CLI 版本 |
+| `ai-usage` | One table with every account of all three tools: usage bars, time elapsed, suggested account (`--json`, `--fresh`) |
+| `ai-usage watch [seconds]` | The same table, kept up to date in the terminal (every 60 s by default) |
+| `ai-usage statusline --install` | Shows the current account and the other accounts in Claude Code's status line |
+| `ai-usage line` | One-line summary for tmux / Starship / p10k (`--tmux`, `--ansi`) |
+| `ai-usage log` | Usage history: one curve per account (`--raw` lists records, `--csv` exports) |
+| `ai-usage version` | The installed version, and whether a newer one exists (see [Updating](#updating)) |
+| `ai-auto [args]` | Compares the accounts of all three tools and opens the best one (see [Across tools](#across-tools-ai-auto)) |
+| `ai-usage pick` | Shows what `ai-auto` would open and every account's score, without opening anything |
+| `claude-as <account> [args]` | Opens Claude Code with that account, for example `claude-as work -c` |
+| `claude-alt [args]` | Opens with the account after the current one (out of quota: `/exit`, then `claude-alt -c`) |
+| `claude-auto [args]` | Picks the account by remaining quota and reset time |
+| `claude-usage` | Usage of every Claude account (`--json`, `--pick`, `--fresh`) |
+| `claude-add <name>` | Adds an account (paste the token that `claude setup-token` prints) |
+| `claude-rename <old> <new>` | Renames an account; login, config and usage history move together (see [Renaming an account](#renaming-an-account)) |
+| `codex-as / codex-alt / codex-auto / codex-usage / codex-add / codex-rename` | The same for Codex |
+| `agy-as / agy-alt / agy-auto / agy-usage / agy-add / agy-rename` | The same for Antigravity CLI (macOS only) |
 
-## 安裝
+## Install
 
-需要 macOS 14 以上與 python3（macOS 內建，或 `xcode-select --install`）。App 同時支援 Apple Silicon 與 Intel。
+The app needs macOS 14 or later and runs on Apple Silicon and Intel. The commands need python3 (3.9 or later;
+on macOS it comes with the system or with `xcode-select --install`).
 
-### 方法一：一行安裝（推薦）
+### 1. One line (macOS, recommended)
 
-不需要 git 或 Xcode，會下載最新 Release，安裝指令、zsh 函式與選單列 App：
+No git or Xcode needed. Downloads the latest release and installs the commands, the zsh functions and the
+menu bar app:
 
 ```zsh
 curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/install.sh | zsh
 ```
 
-只要指令：`… | zsh -s -- --no-app`；只要 App：`… | zsh -s -- --app-only`。再執行一次同一行就是更新。
+Commands only: `… | zsh -s -- --no-app`. App only: `… | zsh -s -- --app-only`. Running the same line again
+updates.
 
-### 方法二：Homebrew
+### 2. Homebrew
 
 ```zsh
-brew install bjo4/tap/ai-usage-bar        # 指令＋zsh 函式
-brew install --cask bjo4/tap/ai-usage     # 選單列 App
+brew install bjo4/tap/ai-usage-bar        # commands and shell functions
+brew install --cask bjo4/tap/ai-usage     # menu bar app
 ```
 
-裝完依提示在 `~/.zshrc` 加上 `source "$(brew --prefix)/share/ai-usage-bar/ai-usage.zsh"`。
+Then load the shell functions (see [Shell functions](#shell-functions-zsh-bash-fish)).
 
-### 方法三：只下載 App
+### 3. The app only
 
-到 [Releases](https://github.com/bjo4/ai-usage-bar/releases/latest) 下載 `AI-Usage-<版本>.zip`，解壓縮後拖到「應用程式」。
-App 沒有經過 Apple 公證，第一次開啟請在 Finder 對它按右鍵 →「打開」，或執行：
+Download `AI-Usage-<version>.zip` from [Releases](https://github.com/bjo4/ai-usage-bar/releases/latest),
+unzip it and drag the app to Applications. The app is not notarized by Apple: the first time, right-click it
+in Finder and choose Open, or run:
 
 ```zsh
 xattr -dr com.apple.quarantine "/Applications/AI Usage.app"
 ```
 
-### 方法四：Linux／WSL（只有指令）
+### 4. Linux / WSL (commands only)
 
-需要 python3.9 以上，從 [PyPI](https://pypi.org/project/ai-usage-bar/) 安裝（[uv](https://docs.astral.sh/uv/) 或 pipx）：
+Install from [PyPI](https://pypi.org/project/ai-usage-bar/) with [uv](https://docs.astral.sh/uv/) or pipx,
+then load the shell functions:
 
 ```bash
-uv tool install ai-usage-bar                       # 或 pipx install ai-usage-bar
-echo 'eval "$(ai-usage init bash)"' >> ~/.bashrc    # zsh：ai-usage init zsh，加到 ~/.zshrc
+uv tool install ai-usage-bar                       # or: pipx install ai-usage-bar
+echo 'eval "$(ai-usage init bash)"' >> ~/.bashrc
 ```
 
-更新：`uv tool upgrade ai-usage-bar`（或 `pipx upgrade ai-usage-bar`）。
+Claude Code and Codex are supported (`claude-as`, `codex-alt`…, `ai-usage`, the status line, the usage
+history). Switching Antigravity accounts works on macOS only for now.
+The native Claude login is read from `~/.claude/.credentials.json`; tokens of accounts added with
+`claude-add` are kept in `~/.config/ai-usage/tokens/` (mode 600, the same way Claude Code stores its login on
+Linux). This method also works on macOS if you only want the commands.
 
-支援 Claude Code 與 Codex（`claude-as`、`codex-alt`…、`ai-usage`、狀態列、用量記錄）；Antigravity 的多帳號切換目前只支援 macOS。
-Claude 原生登入讀 `~/.claude/.credentials.json`；用 `claude-add` 加入的其他帳號 token 存在 `~/.config/ai-usage/tokens/`（權限 600，和 Claude Code 在 Linux 上存登入的方式相同）。
-macOS 也可以用這個方法只裝指令。
-
-### 方法五：從原始碼
+### 5. From source
 
 ```zsh
 git clone https://github.com/bjo4/ai-usage-bar.git ~/Projects/ai-usage-bar
-~/Projects/ai-usage-bar/install.sh        # App 會從原始碼編譯（需要 Xcode Command Line Tools）
+~/Projects/ai-usage-bar/install.sh        # builds the app from source (needs the Xcode Command Line Tools)
 ```
 
-### 更新
+### Shell functions (zsh, bash, fish)
 
-有新版時會主動提示，不用自己去查：
+`claude-as`, `codex-alt`, `ai-auto` and the others are shell functions. The one-line installer adds them to
+`~/.zshrc` for you; otherwise add one line to your shell's start-up file:
 
-- **指令**：`ai-usage`、`ai-usage watch`、`claude-usage`、`codex-usage`、`agy-usage` 的表格最後會多一行「有新版」，並附上對應你安裝方式的升級指令。隨時可以執行 `ai-usage version` 手動檢查。
-- **選單列 App**：面板上方出現「有新版」，按「下載」開啟下載頁。齒輪選單的「檢查更新」可以手動查。
+| Shell | Line | File |
+|---|---|---|
+| zsh | `eval "$(ai-usage init zsh)"` | `~/.zshrc` |
+| bash | `eval "$(ai-usage init bash)"` | `~/.bashrc` |
+| fish | `ai-usage init fish \| source` | `~/.config/fish/config.fish` |
 
-| 安裝方式 | 升級 |
+The functions only forward to `ai-usage` (`claude-as work -c` runs `ai-usage as claude work -c`), so the
+three shells behave the same, and Tab completes account names.
+
+### Updating
+
+You are told when a newer version exists:
+
+- **Commands**: the tables of `ai-usage`, `ai-usage watch`, `claude-usage`, `codex-usage` and `agy-usage` end
+  with a line saying so, with the upgrade command for the way you installed. `ai-usage version` checks on
+  demand.
+- **Menu bar app**: a banner at the top of the panel with a Download button. "Check for updates" is in the
+  gear menu.
+
+| Installed with | Upgrade |
 |---|---|
-| 一行安裝 | 重新執行安裝指令 |
-| Homebrew | `brew upgrade ai-usage-bar`、`brew upgrade --cask ai-usage` |
-| uv／pipx | `uv tool upgrade ai-usage-bar`、`pipx upgrade ai-usage-bar` |
-| 原始碼 | `git pull`，App 再執行一次 `app/build.sh` |
+| One line | run the install line again |
+| Homebrew | `brew upgrade ai-usage-bar`, `brew upgrade --cask ai-usage` |
+| uv / pipx | `uv tool upgrade ai-usage-bar`, `pipx upgrade ai-usage-bar` |
+| Source | `git pull`, then `app/build.sh` for the app |
 
-檢查方式是向 GitHub 查最新 Release 的版本號，一天最多一次，請求裡不帶任何帳號或用量資料。給程式讀的輸出（`--json`、`ai-usage line`、狀態列）不檢查也不顯示。
+The check asks GitHub for the version number of the latest release, at most once a day; the request carries no
+account or usage data. Output meant for programs (`--json`, `ai-usage line`, the status line) neither checks
+nor shows the notice. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
-不想自動檢查：在設定檔最上層加 `"update_check": false`（指令和 App 都會關掉），或設環境變數 `AI_USAGE_NO_UPDATE_CHECK=1`（只關指令）。關掉後仍可手動檢查。
+To turn the automatic check off, put `"update_check": false` at the top level of the config file (commands
+and app), or set `AI_USAGE_NO_UPDATE_CHECK=1` (commands only). Checking by hand still works.
 
-### 解除安裝
+### Uninstalling
 
 ```zsh
 curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh | zsh
 ```
 
-會移除指令、`~/.zshrc` 裡的 source 行與 App；設定檔與 Keychain 裡的帳號 token 不會刪除。
+Removes the commands, the line in `~/.zshrc` and the app. The config file and the account tokens in the
+Keychain are kept.
 
-## 設定檔
+## Configuration
 
-`~/.config/ai-usage/config.json`（App 與指令共用，範例見 [`config.example.json`](config.example.json)）：
+`~/.config/ai-usage/config.json` is shared by the app and the commands (example:
+[`config.example.json`](config.example.json)):
 
 ```json
 {
@@ -131,67 +166,104 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 }
 ```
 
-- `default`：原生登入（`~/.claude`、`~/.codex`）在這套工具裡叫什麼名字
-- `order`：`*-alt` 輪替與列表順序
-- `weights`：方案額度倍數（例如 Max 5x = 5），讓 `*-auto` 能比較不同方案；沒寫 = 1
-- `update_check`：寫在最上層（和 `claude`、`codex` 同一層），設成 `false` 就不自動檢查新版；沒寫 = 會檢查
-- `auto`：寫在最上層，調整 `ai-auto` 怎麼選（見[跨工具](#跨工具ai-auto)）；沒寫 = 裝了的工具都參與、不加權
+- `default`: the name this tool gives to the native login (`~/.claude`, `~/.codex`)
+- `order`: the order used by `*-alt` and in lists
+- `weights`: how many times the base plan's quota an account has (Max 5x = 5), so that `*-auto` can compare
+  different plans; 1 when missing
 
-### 帳號改名
+Top-level keys (next to `claude` and `codex`):
+
+- `lang`: `"zh"` or `"en"`, the interface language (see [Language](#language))
+- `update_check`: `false` stops the automatic check for new versions
+- `auto`: how `ai-auto` chooses (see [Across tools](#across-tools-ai-auto)); by default every installed tool
+  takes part with no extra weight
+
+### Language
+
+The commands and the app speak English and Traditional Chinese. By default they follow the system: the
+commands use the terminal's locale (`LC_ALL` / `LC_MESSAGES` / `LANG`) and, when that says nothing, the macOS
+language; the app uses the macOS language. Chinese locales get Chinese, everything else English.
+
+To choose yourself, add `"lang": "zh"` (or `"en"`) to the config file, which applies to the commands and the
+app, or set the environment variable `AI_USAGE_LANG`, which wins over the config file.
+
+### Renaming an account
 
 ```zsh
-claude-rename work team      # codex-rename、agy-rename 用法相同
+claude-rename work team      # codex-rename and agy-rename work the same way
 ```
 
-帳號名稱不只寫在設定檔，所以改名請用指令，不要直接改設定檔。指令會把這些一起換成新名稱：
+An account's name is stored in more places than the config file, so rename with the command instead of
+editing the file. The command changes all of these together:
 
-- 登入資料：Keychain 項目或 token 檔（Claude、Antigravity）、`~/.codex-accounts/` 下的目錄（Codex）
-- 設定檔裡的 `default`／`order`／`weights`
-- 用量快取與用量記錄（`ai-usage log` 的曲線會接起來，不會變成兩個帳號）
+- the login: the Keychain item or token file (Claude, Antigravity), the directory under `~/.codex-accounts/`
+  (Codex)
+- `default` / `order` / `weights` in the config file
+- the usage cache and the usage history (the curve in `ai-usage log` continues instead of splitting in two)
 
-原生登入也能改名（只是換設定檔的 `default`）。名稱可用英文字母、數字與 `. _ -`。
+The native login can be renamed too (only `default` changes). Names may contain letters, digits and `. _ -`.
 
-- 已經開著的 Claude Code 不受影響，狀態列會自動改用新名稱。
-- Codex 帳號還有 codex 在執行時會拒絕改名（它還指著舊目錄），先關掉再改。
+- A Claude Code that is already open is not affected; its status line starts using the new name by itself.
+- A Codex account cannot be renamed while a codex started with it is running (it still points at the old
+  directory). Close it first.
 
-## 終端機
+## In the terminal
 
-不想裝 App 的話，指令本身就能看到所有資訊（方法一加 `--no-app`，或 Homebrew 只裝 `ai-usage-bar`）。
+Everything the app shows is also available from the commands (install method 1 with `--no-app`, or only the
+`ai-usage-bar` formula).
 
 ```zsh
-ai-usage                 # 三個工具所有帳號一張表
-ai-usage watch           # 持續更新，Ctrl-C 離開
+ai-usage                 # every account of every tool in one table
+ai-usage watch           # keeps updating; Ctrl-C to quit
 ```
 
-▶ 是目前帳號、★ 是 `*-auto` 會選的帳號；長條上的 ┃ 是時間進度（這個窗口過了多久），
-藍色正常、橘色表示用得比時間快、紅色表示用了 90% 以上，和 App 一樣。
+```
+                  5 hours                       7 days
+Claude Code
+ ▶  personal      ━───────┃─────  10% 1h59m     ━━━━━┃━───────  50% 4d3h
+  ★ work          ━───────┃─────  10% 1h59m     ━━━───────┃───  20% 1d15h
+Codex
+  ★ personal      ━──────┃──────   5% 2h29m     ━━━━━━─────┃──  40% 1d5h     plus
+    work          ━──────┃──────   5% 2h29m     ━━━━━━━━━┃━━━━  99% 2d1h     plus
 
-**Claude Code 狀態列**
-
-```zsh
-ai-usage statusline --install      # 還原：ai-usage statusline --uninstall
+▶ current  ★ *-auto pick  ┃ time elapsed  blue fine  orange ahead of time  red ≥90%
 ```
 
-在 Claude Code 底部顯示目前帳號的 5h／7d 用量與其他帳號的用量；目前帳號快用完時提示 `claude-auto -c` 會換到哪個帳號。
-原本設定了別的 statusLine 也沒關係，它會被串在前面照常顯示。
-狀態列不連網：目前帳號的數字直接取自 Claude Code 傳進來的資料，並順手寫進共用快取，所以 App 和 `claude-usage` 也少查一次 API。
-帳號名稱來自 `claude`／`claude-as`／`claude-alt`／`claude-auto` 設定的環境變數；直接執行 claude 執行檔時名稱後面會加「?」，只顯示、不寫入。
+▶ is the account in use and ★ the one `*-auto` would pick. The ┃ on a bar shows how much of the window has
+passed. Blue is fine, orange means quota is being used faster than time passes, red means 90% or more is
+used, the same as in the app. The percentage is how much is used; the time is how long until the reset.
 
-**用量記錄**
-
-每次查到用量（`ai-usage`、`*-usage`、選單列 App、Claude Code 狀態列）都會記一筆到
-`~/.local/state/ai-usage/usage-<年-月>.jsonl`；數字沒變時最多每 30 分鐘記一筆。
+**Claude Code status line**
 
 ```zsh
-ai-usage log                       # 每個帳號最近 7 天的 7 天用量曲線、最近 24 小時的 5 小時用量曲線
+ai-usage statusline --install      # undo: ai-usage statusline --uninstall
+```
+
+Shows the current account's 5-hour and weekly usage and the other accounts at the bottom of Claude Code. When
+the current account is nearly used up it says which account `claude-auto -c` would move to.
+If you already have a statusLine command, it keeps working: its output is shown first.
+The status line never goes online. The current account's numbers come from the data Claude Code passes in,
+and they are written to the shared cache, so the app and `claude-usage` have one account less to query.
+The account's name comes from an environment variable set by `claude`, `claude-as`, `claude-alt` and
+`claude-auto`. When the claude binary is run directly, the name is followed by "?" and nothing is recorded.
+
+**Usage history**
+
+Every reading (`ai-usage`, `*-usage`, the app, the Claude Code status line) is recorded in
+`~/.local/state/ai-usage/usage-<year>-<month>.jsonl`; while the numbers do not change, at most one record is
+written every 30 minutes.
+
+```zsh
+ai-usage log                       # weekly usage over the last 7 days and 5-hour usage over the last 24 hours, per account
 ai-usage log --days 30 --tool claude
-ai-usage log --raw                 # 逐筆
-ai-usage log --csv > usage.csv     # 匯出（試算表用）
+ai-usage log --raw                 # every record
+ai-usage log --csv > usage.csv     # export for a spreadsheet
 ```
 
-**tmux／Starship／p10k**
+**tmux / Starship / p10k**
 
-`ai-usage line` 輸出一行摘要（各工具目前帳號的 5h·7d 已用 %，快取 2 分鐘），例如 `Claude 27·18%  Codex 0·14%  Gemini 0·10%`。
+`ai-usage line` prints a one-line summary: for each tool, the current account's 5-hour and weekly usage in
+percent (cached for 2 minutes), for example `Claude 27·18%  Codex 0·14%  Gemini 0·10%`.
 
 ```tmux
 set -g status-right '#(ai-usage line --tmux)'
@@ -204,79 +276,117 @@ command = "ai-usage line"
 when = true
 ```
 
-## 運作方式
+## How it works
 
-| 工具 | 帳號存放 | 用量來源 |
+| Tool | Where the accounts are | Where the usage comes from |
 |---|---|---|
-| Claude Code | 原生登入；其他帳號的長效 token 存在 `claude-token-<名稱>`（macOS：Keychain；Linux：`~/.config/ai-usage/tokens/`），以 `CLAUDE_CODE_OAUTH_TOKEN` 開啟。所有帳號共用 `~/.claude`，所以 `-c`／`-r` 可接續其他帳號的對話 | 原生登入查 `/api/oauth/usage`；token 帳號送 1 個 token 的 Haiku 請求，讀回應的 rate-limit header（每次會用到極少量額度） |
-| Codex | `~/.codex-accounts/<名稱>`，只有 `auth.json` 是自己的，其餘 symlink 回 `~/.codex`，以 `CODEX_HOME` 開啟 | `chatgpt.com/backend-api/wham/usage`（與 `/status` 相同，不耗額度） |
-| Antigravity CLI | agy 只有一個登入位置（Keychain `gemini`），切換＝替換那筆；各帳號的副本存在 `agy-token-<名稱>`。**同一時間只能用一個帳號** | `agy usage`（只能查目前帳號；其他帳號顯示最後一次記錄） |
+| Claude Code | The native login, plus one long-lived token per extra account, stored as `claude-token-<name>` (macOS: Keychain; Linux: `~/.config/ai-usage/tokens/`) and passed in `CLAUDE_CODE_OAUTH_TOKEN`. All accounts share `~/.claude`, so `-c` / `-r` continue a conversation that another account started | Native login: `/api/oauth/usage`. Token accounts: a 1-token Haiku request, and the rate-limit headers of the response (this uses a very small amount of quota each time) |
+| Codex | `~/.codex-accounts/<name>`: only `auth.json` belongs to the account, everything else is a symlink to `~/.codex`. Opened with `CODEX_HOME` | `chatgpt.com/backend-api/wham/usage` (what `/status` uses; costs no quota) |
+| Antigravity CLI | agy has a single login (Keychain item `gemini`), so switching means replacing it; each account's copy is kept as `agy-token-<name>`. **Only one account can be in use at a time** | `agy usage` (current account only; the other accounts show their last record) |
 
-- Claude Code 狀態列（`ai-usage statusline`）會把目前帳號的即時用量寫進同一份快取。
-- Claude 的查詢結果快取在 `~/.cache/ai-usage/claude-usage.json`（App 與指令共用），10 分鐘內不重查；被限流（HTTP 429）後 15 分鐘內不再查，沿用上次的數字。
-- App 每 10 分鐘更新 Claude、每 3 分鐘更新 Codex／Agy。
-- 網路請求一律透過系統的 `curl`（使用系統憑證庫，公司內部 CA 也能用），token 只經由 stdin 傳給 curl，不會出現在指令列或記錄中。
+- Claude results are cached in `~/.cache/ai-usage/claude-usage.json`, shared by the app, the commands and the
+  status line, and reused for up to 10 minutes (1 minute for the `claude-usage` table, 2 for `*-auto`). After
+  an HTTP 429 nothing is queried for 15 minutes and the last numbers are shown.
+- The Antigravity result is reused for 2 minutes. `ai-usage --fresh`, `claude-usage --fresh` and
+  `agy-usage --fresh` skip the caches. Codex is asked every time.
+- Accounts are queried at the same time, and no lock is held while a request is on the network, so the app,
+  the commands and the status line do not hold each other up. When two of them need the same Claude account
+  at the same moment, one query is sent and both use its result.
+- The app refreshes Claude every 10 minutes and Codex / Antigravity every 3 minutes.
+- Every request goes through the system's `curl` (so the system certificate store is used and a corporate CA
+  works). Tokens are passed to curl on stdin; they never appear on a command line or in a log.
 
-### 自動選帳號（`*-auto` 與「建議」）
+### Picking an account automatically (`*-auto` and the "suggested" mark)
 
-週額度到期沒用完就浪費了，所以優先用「剩餘週額度 ÷ 距週重置小時數 × 方案倍數」最大的帳號；
-5 小時剩不到 40% 時按比例打折；週剩不到 3% 或 5 小時剩不到 10%（且 30 分鐘內不會重置）的帳號直接排除。
+Weekly quota that is not used before the reset is lost, so the account with the largest
+`weekly quota left ÷ hours until the weekly reset × plan weight` goes first. When less than 40% of the 5-hour
+window is left, the score is reduced in proportion. Accounts with less than 3% of the week left, or less than
+10% of the 5-hour window left (unless it resets within 30 minutes), are skipped.
 
-### 跨工具（`ai-auto`）
+### Across tools (`ai-auto`)
 
-`claude-auto`、`codex-auto`、`agy-auto` 各自只在同一個工具的帳號裡選；`ai-auto` 把三個工具的所有帳號放在一起，
-用同一套評分比，開分數最高的那個（等於幫你執行 `<工具>-as <帳號>`）。所以 Claude 還有額度時也可能開 Codex：
-它的週額度快到期又剩比較多。
+`claude-auto`, `codex-auto` and `agy-auto` each choose among the accounts of one tool. `ai-auto` puts the
+accounts of all three tools together, compares them with the same score and opens the highest one (it runs
+`<tool>-as <account>` for you). So it may open Codex while Claude still has quota: Codex's week may be about
+to reset with more left.
 
 ```zsh
-ai-usage pick      # 只看會選誰：每個帳號的分數與原因，不開啟
-ai-auto            # 開啟
+ai-usage pick      # only show who would be picked: every account's score and the reason
+ai-auto            # open it
 ```
 
 ```
-  10.00  Claude Code  work      ×5  週剩 80%／40h 後重置，5h 剩 90%
-   4.00  Antigravity  work      ×1  週剩 80%／20h 後重置，5h 剩 100%
-   2.00  Codex        personal  ×1  週剩 60%／30h 後重置，5h 剩 95%
-    ✗    Codex        work      週額度剩 1%，50h 後重置
-→ 使用 claude-as work
+  10.00  Claude Code  work      ×5  weekly 80% left, resets in 40h; 5h 90% left
+   2.00  Codex        personal  ×1  weekly 60% left, resets in 30h; 5h 95% left
+   0.50  Claude Code  personal  ×1  weekly 50% left, resets in 100h; 5h 90% left
+    ✗    Codex        work      weekly 1% left, resets in 50h
+→ using claude-as work
 ```
 
-不同工具的分數要怎麼換算，在設定檔最上層的 `auto` 調整：
+How scores of different tools compare can be adjusted with the top-level `auto` key in the config file:
 
 ```json
 { "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } } }
 ```
 
-- `tools`：哪些工具參與，同分時排前面的優先；沒寫 = `claude`、`codex`、`agy` 裡有安裝的都算
-- `weights`：工具的分數倍數，例如 `"claude": 2` = Claude 的分數乘 2 再比；沒寫 = 1
+- `tools`: which tools take part; on a tie the earlier one wins. Default: those of `claude`, `codex`, `agy`
+  that are installed
+- `weights`: a multiplier for a tool's scores, e.g. `"claude": 2` doubles Claude's scores before comparing.
+  Default: 1
 
-其他細節：
+Details:
 
-- 參數原樣傳給被選中的工具，但各工具的參數不一樣（接續對話：`claude`／`agy` 是 `-c`，`codex` 是 `resume --last`），
-  所以要帶參數時先用 `ai-usage pick` 看會選誰，或直接用該工具的 `*-auto`。
-- Antigravity 同時只能登入一個帳號：有 agy 在跑時，只有目前登入的帳號會參與；看哪一組額度同 `agy-auto`（預設 Gemini，`AGY_FAMILY=claude` 改看 Claude／GPT）。
-- bash 版（Linux／WSL）只在 Claude Code 與 Codex 之間選。
+- Arguments are passed as they are to the tool that wins, but the tools take different arguments (continue a
+  conversation: `-c` for `claude` and `agy`, `resume --last` for `codex`). When you need arguments, look at
+  `ai-usage pick` first, or use that tool's `*-auto`.
+- Antigravity can only be signed in to one account at a time: while an agy is running, only the signed-in
+  account takes part. Which quota is looked at is the same as for `agy-auto` (Gemini by default,
+  `AGY_FAMILY=claude` for Claude / GPT).
+- On Linux and WSL the choice is between Claude Code and Codex.
 
-## 開發
+## Development
 
 ```zsh
-app/build.sh                                  # 編譯、安裝並重新啟動 App
-scripts/release.sh                            # 依 VERSION 打 tag、建立 Release、上傳 universal App 與 Python 套件
-uv build                                      # Python 套件（src/ai_usage_bar；bin/ 是從原始碼執行用的包裝）
-"$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --dump          # 印出抓到的資料
-"$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --render /tmp/x # 把面板與選單列圖示存成 PNG
+tests/run.sh             # unit tests and end-to-end tests (zsh, bash and fish, whichever are installed)
+tests/run.sh all         # …and build the menu bar app and test it (macOS)
+app/build.sh             # build, install and restart the app
+uv build                 # the Python package (src/ai_usage_bar; bin/ holds wrappers for running from source)
+scripts/release.sh       # release the version in VERSION: checks, GitHub Release, PyPI, Homebrew tap
+"$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --dump          # print the data the app fetched
+"$HOME/Applications/AI Usage.app/Contents/MacOS/AIUsage" --render /tmp/x # save the panel and the menu bar icons as PNG
 ```
 
-### 介紹影片
+The tests never go online and never touch real accounts: they run in a temporary home directory (with its own
+temporary Keychain on macOS) against fake `claude`, `codex`, `agy` and `curl` commands in `tests/fakebin`.
+They need `pytest` (or [uv](https://docs.astral.sh/uv/), which fetches it). GitHub Actions runs them on Linux
+(Python 3.9 and 3.13) and macOS for every push.
 
-`video/intro.html` 是用 HTML／CSS 做的動畫，每一格都是時間的函式；`video/render.mjs` 用無頭 Chrome 逐格截圖，
-`video/encode.swift` 用 AVFoundation 編成 MP4、ImageIO 輸出 GIF（不需要 ffmpeg）。影片裡的帳號與數字都是示範資料。
+The account scoring exists twice, in Python for the commands (`src/ai_usage_bar/common.py`) and in Swift for
+the app (`app/Sources/Score.swift`). Two checks keep them the same:
+
+- `tests/score_vectors.json` holds cases with hand-checked results. `tests/test_score.py` runs them through
+  the Python code and `AIUsage --selftest tests/score_vectors.json` through the Swift code.
+- `tests/random_vectors.py` generates thousands of random accounts with the scores Python gives them, and the
+  app has to arrive at the same numbers (`tests/e2e/app.sh`).
+
+When you change the scoring, change both files and add a case to `score_vectors.json`.
+
+The interface texts are written next to each other in the code, Chinese first: `tr("中文", "English")` in
+Python and `L("中文", "English")` in Swift.
+
+### Intro video
+
+`video/intro.html` is an animation made with HTML and CSS in which every frame is a function of time.
+`video/render.mjs` takes a screenshot of each frame with headless Chrome, and `video/encode.swift` encodes
+them to MP4 with AVFoundation and to GIF with ImageIO (no ffmpeg needed). The accounts and numbers in the
+video are made up.
 
 ```zsh
 cd video && npm install && npm run render && npm run encode
 ```
 
-## 授權
+## License
 
-MIT。圖示來自 [LobeHub Icons](https://github.com/lobehub/lobe-icons)（MIT，見 `app/icons/LICENSE-LobeHub.txt`）；
-Claude、Codex、Antigravity 為各自公司的商標，本專案與 Anthropic、OpenAI、Google 無關。
+MIT. The icons come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, see
+`app/icons/LICENSE-LobeHub.txt`). Claude, Codex and Antigravity are trademarks of their owners; this project
+is not affiliated with Anthropic, OpenAI or Google.

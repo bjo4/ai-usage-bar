@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
-keywords = ["claude-code", "codex", "usage", "rate-limit", "cli"]
+keywords = ["claude-code", "codex", "antigravity", "usage", "rate-limit", "multi-account", "cli"]
 classifiers = [
   "Environment :: Console",
   "Operating System :: MacOS",
@@ -20,6 +20,8 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/bjo4/ai-usage-bar"
+Changelog = "https://github.com/bjo4/ai-usage-bar/blob/main/CHANGELOG.md"
+Issues = "https://github.com/bjo4/ai-usage-bar/issues"
 
 [project.scripts]
 ai-usage = "ai_usage_bar.cli:main"
@@ -38,4 +40,4 @@ packages = ["src/ai_usage_bar"]
 "shell" = "ai_usage_bar/shell"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "shell", "VERSION", "README.md", "LICENSE", "config.example.json", "pyproject.toml"]
+include = ["src", "shell", "tests", "VERSION", "README.md", "README.zh-TW.md", "CHANGELOG.md", "LICENSE", "config.example.json", "pyproject.toml"]

@@ -1,4 +1,12 @@
-"""一次看 Claude Code / Codex / Antigravity 所有帳號的用量。
+"""ai-usage：一次看 Claude Code / Codex / Antigravity 所有帳號的用量，以及用指定的帳號開啟這些工具。"""
+import fcntl, json, os, shutil, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+from . import __version__, update
+from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, renamed,
+                     score_account, tr, weight, width)
+
+HELP = tr("""一次看 Claude Code / Codex / Antigravity 所有帳號的用量，以及用指定的帳號開啟這些工具。
 
   ai-usage [--fresh]               一張表列出所有帳號（--json 輸出 JSON）
   ai-usage pick [--tools 工具,…]   所有工具的帳號一起比，印出 ai-auto 會開哪個（只看不開）
@@ -10,8 +18,15 @@
   ai-usage statusline --uninstall  還原成原本的 statusLine
   ai-usage log [--days N] [--tool T] [--account A]
                                    用量記錄：每個帳號的用量曲線（預設 7 天）；--raw 逐筆、--csv 匯出、--path 位置
-  ai-usage init zsh|bash           印出載入 claude-as 等 shell 函式的指令：eval "$(ai-usage init zsh)"
+  ai-usage init zsh|bash|fish      印出載入 claude-as 等 shell 函式的指令：eval "$(ai-usage init zsh)"
   ai-usage version                 目前版本，並檢查有沒有新版（--version 只印版本，不連網）
+
+開啟工具（shell 函式 claude-as、codex-alt、ai-auto… 就是呼叫這幾個；工具 = claude、codex、agy）：
+  ai-usage as <工具> <帳號> [參數]    用指定帳號開啟                        <工具>-as
+  ai-usage alt <工具> [參數]          換「目前帳號的下一個」開啟            <工具>-alt
+  ai-usage auto <工具|all> [參數]     依剩餘額度挑帳號；all = 所有工具一起比   <工具>-auto、ai-auto
+  ai-usage native <工具> [參數]       用原生登入開啟（claude、codex）
+  ai-usage add <工具> <名稱>          新增帳號                              <工具>-add
 
 表格：▶ 目前帳號　★ 該工具的 *-auto 會選的帳號　┃ 時間進度（這個窗口過了多久）
 顏色：藍 = 正常　橘 = 用得比時間快　紅 = 用了 90% 以上
@@ -21,20 +36,59 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
 目前帳號的名稱取自環境變數 AI_USAGE_ACCOUNT（claude / claude-as / claude-alt / claude-auto 會設定）；
 沒有這個變數（例如直接執行 claude 執行檔）時，名稱後面加「?」，只顯示、不寫快取和記錄。
 
-有新版時，表格最後會多一行提示（一天最多向 GitHub 查一次版本號）。
-關掉：AI_USAGE_NO_UPDATE_CHECK=1，或設定檔最上層加 "update_check": false。
-
-ai-auto（shell 函式）= 開 ai-usage pick 選中的工具與帳號，參數原樣傳過去。評分和 *-auto 一樣，
-只是所有工具放在一起比。設定檔最上層可以加：
+設定檔 ~/.config/ai-usage/config.json 最上層可以加：
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
-tools = 哪些工具參與（沒寫 = 裝了的都算；同分時排前面的優先）；weights = 工具的分數倍數（沒寫 = 1）。
-"""
-import fcntl, json, os, shutil, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor
+      ai-auto 用。tools = 哪些工具參與（沒寫 = 裝了的都算；同分時排前面的優先）；weights = 工具的分數倍數（沒寫 = 1）
+  "lang": "zh" 或 "en"
+      介面語言。沒寫 = 依系統語言（中文環境顯示中文，其餘英文）；環境變數 AI_USAGE_LANG 優先
+  "update_check": false
+      不自動檢查新版（平常一天最多向 GitHub 查一次版本號，有新版時在表格最後多一行提示）；
+      環境變數 AI_USAGE_NO_UPDATE_CHECK=1 也可以
+""", """See the usage of every Claude Code / Codex / Antigravity account at once, and open those tools with a chosen account.
 
-from . import __version__, update
-from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, renamed,
-                     score, width, window_left)
+  ai-usage [--fresh]               one table with every account (--json for JSON)
+  ai-usage pick [--tools tool,…]   compare the accounts of all tools and print what ai-auto would open (does not open it)
+  ai-usage watch [seconds]         keep the table updated in the terminal (default 60 s, minimum 30 s); Ctrl-C to quit
+  ai-usage line [--ansi|--tmux]    one-line summary for tmux / Starship / p10k status bars (cached for 2 minutes)
+  ai-usage statusline [-- cmd…]    statusLine for Claude Code; a previous statusLine command can follow `--`:
+                                   its output is shown as before and this line is added after it
+  ai-usage statusline --install    write it into ~/.claude/settings.json (an existing statusLine is chained in front)
+  ai-usage statusline --uninstall  restore the previous statusLine
+  ai-usage log [--days N] [--tool T] [--account A]
+                                   usage history: one curve per account (7 days by default); --raw lists records,
+                                   --csv exports, --path prints where the log is
+  ai-usage init zsh|bash|fish      print the command that loads claude-as and the other shell functions:
+                                   eval "$(ai-usage init zsh)"
+  ai-usage version                 current version, and check for a newer one (--version only prints it, offline)
+
+Opening a tool (the shell functions claude-as, codex-alt, ai-auto… call these; tool = claude, codex, agy):
+  ai-usage as <tool> <account> [args]   open with that account                        <tool>-as
+  ai-usage alt <tool> [args]            open with the account after the current one   <tool>-alt
+  ai-usage auto <tool|all> [args]       pick an account by remaining quota;           <tool>-auto, ai-auto
+                                        all = compare every tool
+  ai-usage native <tool> [args]         open with the native login (claude, codex)
+  ai-usage add <tool> <name>            add an account                                <tool>-add
+
+Table: ▶ current account   ★ the account that tool's *-auto would pick   ┃ time elapsed in the window
+Colours: blue = fine   orange = using quota faster than time passes   red = 90% or more used
+
+The statusline never goes online: the current account's usage comes from the data Claude Code passes in (and is
+written to the shared cache, so the menu bar app and claude-usage need not query that account); other accounts are
+read from the cache. The current account's name comes from the environment variable AI_USAGE_ACCOUNT (set by
+claude / claude-as / claude-alt / claude-auto); without it (for example when the claude binary is run directly) the
+name is followed by "?" and nothing is written to the cache or the log.
+
+Top-level keys you can add to ~/.config/ai-usage/config.json:
+  "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
+      for ai-auto. tools = which tools take part (default: every installed one; earlier wins a tie);
+      weights = a multiplier for that tool's scores (default 1)
+  "lang": "zh" or "en"
+      interface language. Default: follow the system language (Chinese in a Chinese locale, English otherwise);
+      the environment variable AI_USAGE_LANG takes precedence
+  "update_check": false
+      do not check for new versions automatically (normally GitHub is asked for the version number at most once
+      a day, and a line is added after tables when a newer one exists); AI_USAGE_NO_UPDATE_CHECK=1 works too
+""")
 
 HOME_DIR = os.path.expanduser("~")
 OVERVIEW = f"{CACHE_DIR}/overview.json"
@@ -117,7 +171,7 @@ def report(tool, fresh, claude_ttl=None):
             from . import codex
             return codex.report()
         from . import agy
-        return agy.report()
+        return agy.report(fresh)
     except Exception:
         return None
 
@@ -141,7 +195,7 @@ def fetch(fresh=False, only=None, claude_ttl=None):
     for t in tools:
         d = raw.get(t)
         if not d:
-            out[t] = {"accounts": [], "error": "查詢失敗"}
+            out[t] = {"accounts": [], "error": tr("查詢失敗", "query failed")}
             continue
         accts = []
         for a in d.get("accounts", []):
@@ -152,13 +206,16 @@ def fetch(fresh=False, only=None, claude_ttl=None):
                     groups.append((label, {k: {"pct": 100 - u[w]["left"], "resetsAt": u[w]["resetsAt"]}
                                            for k, w in (("h5", "5h"), ("d7", "7d")) if u.get(w)}))
                 note = None if a.get("live") else (
-                    f"{dur(now - a['at'])}前的記錄" if a.get("at") else "沒有記錄（用這個帳號開一次 agy）")
+                    tr(f"{dur(now - a['at'])}前的記錄", f"recorded {dur(now - a['at'])} ago") if a.get("at")
+                    else tr("沒有記錄（用這個帳號開一次 agy）", "no record (start agy once with this account)"))
                 accts.append({"name": a["name"], "current": a.get("current"), "plan": None,
                               "error": None, "note": note, "groups": groups})
             else:
-                note = f"{dur(now - a['cachedAt'])}前" if a.get("cachedAt") and now - a["cachedAt"] > 90 else None
+                note = None
+                if a.get("cachedAt") and now - a["cachedAt"] > 90:
+                    note = tr(f"{dur(now - a['cachedAt'])}前", f"{dur(now - a['cachedAt'])} ago")
                 if a.get("status"):
-                    note = f"⚠ {a['status']}" + (f"，{note}" if note else "")
+                    note = f"⚠ {a['status']}" + (tr("，", ", ") + note if note else "")
                 accts.append({"name": a["name"], "current": a.get("current"), "plan": a.get("plan"),
                               "error": a.get("error"), "note": note,
                               "groups": [(None, {k: a[k] for k in ("h5", "d7") if a.get(k)})]})
@@ -180,11 +237,11 @@ def scores(tool, accts, now, group=0):
             continue
         g = a["groups"][group][1] if group < len(a["groups"]) else None
         if g is None or (tool == "agy" and not g):
-            rows.append((a["name"], None, "沒有用量資料" + ("（用這個帳號開一次 agy 就會記錄）" if tool == "agy" else "")))
+            rows.append((a["name"], None, tr("沒有用量資料", "no usage data")
+                         + (tr("（用這個帳號開一次 agy 就會記錄）", " (start agy once with this account to record it)")
+                            if tool == "agy" else "")))
             continue
-        l5, h5 = window_left(g.get("h5"), 5, now)
-        l7, h7 = window_left(g.get("d7"), 168, now)
-        rows.append((a["name"], *score(l5, h5, l7, h7, weights.get(a["name"], 1))))
+        rows.append((a["name"], *score_account(g.get("h5"), g.get("d7"), weight(weights, a["name"]), now)))
     return rows
 
 
@@ -200,25 +257,30 @@ def launchable(tool):
     return bool(shutil.which(tool)) and (tool != "agy" or IS_MAC)
 
 
-def pick(a):
-    """所有工具的帳號一起比。說明印到 stderr，「工具 帳號」印到 stdout（給 ai-auto 用）；沒有可用的 → exit 1。"""
+def choose(a):
+    """所有工具的帳號一起比：排名印到 stderr，回傳 (工具, 帳號)；沒有可用的 → exit 1。"""
     known = [t for t, _ in TOOLS]
     cfg = config("auto")
     want = cfg.get("tools") or known
     if not isinstance(want, list):
-        sys.exit('設定檔的 auto.tools 要是陣列，例如 ["claude", "codex"]')
+        sys.exit(tr('設定檔的 auto.tools 要是陣列，例如 ["claude", "codex"]',
+                    'auto.tools in the config file must be an array, e.g. ["claude", "codex"]'))
     bad = [t for t in want if t not in known]
     if bad:
-        print(f"設定檔 auto.tools 有不認得的工具：{'、'.join(map(str, bad))}（可用：{'、'.join(known)}）", file=sys.stderr)
-    if "--tools" in a:                                 # shell 函式能開的工具（bash 版沒有 agy-as）
+        print(tr(f"設定檔 auto.tools 有不認得的工具：{'、'.join(map(str, bad))}（可用：{'、'.join(known)}）",
+                 f"auto.tools in the config file has unknown tools: {', '.join(map(str, bad))} (known: {', '.join(known)})"),
+              file=sys.stderr)
+    if "--tools" in a:                                 # 只在這幾個工具裡選
         i = a.index("--tools")
-        only = a[i + 1].split(",") if i + 1 < len(a) else sys.exit("用法：ai-usage pick --tools claude,codex")
+        only = a[i + 1].split(",") if i + 1 < len(a) else sys.exit(
+            tr("用法：ai-usage pick --tools claude,codex", "Usage: ai-usage pick --tools claude,codex"))
         want = [t for t in want if t in only]
     tools = [t for i, t in enumerate(want) if t in known and t not in want[:i]]
     missing = [t for t in tools if not launchable(t)]
     tools = [t for t in tools if t not in missing]
     if not tools:
-        sys.exit("沒有可以開的工具" + (f"（找不到指令：{'、'.join(missing)}）" if missing else ""))
+        sys.exit(tr("沒有可以開的工具", "No tool can be opened")
+                 + (tr(f"（找不到指令：{'、'.join(missing)}）", f" (commands not found: {', '.join(missing)})") if missing else ""))
 
     data = fetch(fresh="--fresh" in a, only=tools, claude_ttl=120)["tools"]
     now = time.time()
@@ -226,12 +288,11 @@ def pick(a):
     agy_group = 1 if os.environ.get("AGY_FAMILY") == "claude" else 0
     rows = []                                          # (工具, 帳號, 分數, 說明)
     for t in tools:
-        d = data.get(t) or {"accounts": [], "error": "查詢失敗"}
+        d = data.get(t) or {"accounts": [], "error": tr("查詢失敗", "query failed")}
         if d.get("error"):
             rows.append((t, "", None, d["error"]))
             continue
-        tw = cfg["weights"].get(t, 1) if isinstance(cfg["weights"], dict) else 1
-        tw = tw if isinstance(tw, (int, float)) and not isinstance(tw, bool) and tw >= 0 else 1
+        tw = weight(cfg["weights"], t)
         locked = None
         if t == "agy":                                 # 所有 agy 共用一個登入：有 agy 在跑就不能換帳號
             from . import agy
@@ -239,9 +300,9 @@ def pick(a):
                 locked = {x["name"] for x in d["accounts"] if not x["current"]}
         for name, sc, why in scores(t, d["accounts"], now, agy_group if t == "agy" else 0):
             if sc is not None and locked and name in locked:
-                sc, why = None, "有 agy 正在執行，不能換帳號"
+                sc, why = None, tr("有 agy 正在執行，不能換帳號", "agy is running, so the account cannot be switched")
             elif sc is not None and tw != 1:
-                sc, why = sc * tw, f"{why}，{title[t]} ×{tw:g}"
+                sc, why = sc * tw, f"{why}{tr('，', ', ')}{title[t]} ×{tw:g}"
             rows.append((t, name, sc, why))
 
     rows.sort(key=lambda r: -(r[2] if r[2] is not None else -1))     # 同分照 tools、帳號原本的順序
@@ -251,9 +312,14 @@ def pick(a):
         print(f"  {'  ✗  ' if sc is None else f'{sc:5.2f}'}  {pad(title[t], wt)}{pad(name, wn)}{why}", file=sys.stderr)
     ok = [r for r in rows if r[2] is not None]
     if not ok:
-        print("沒有可用的帳號", file=sys.stderr)
+        print(tr("沒有可用的帳號", "No usable account"), file=sys.stderr)
         sys.exit(1)
-    print(ok[0][0], ok[0][1])
+    return ok[0][0], ok[0][1]
+
+
+def pick(a):
+    """ai-usage pick：把 choose 的結果印成「工具 帳號」。"""
+    print(*choose(a))
 
 
 def save_overview(data):
@@ -301,7 +367,7 @@ def table(data):
              for t in data["tools"].values() for a in t["accounts"] for g in a["groups"] or [(None,)]]
     w = max([len(n) for n in names] + [12]) + 2
     gap = " " * 3
-    rows.append(paint(DIM, "    " + pad("", w) + pad("5 小時", METER + 13) + gap + "7 天"))
+    rows.append(paint(DIM, "    " + pad("", w) + pad(tr("5 小時", "5 hours"), METER + 13) + gap + tr("7 天", "7 days")))
     for tool, title in TOOLS:
         t = data["tools"].get(tool)
         if t is None:
@@ -325,12 +391,14 @@ def table(data):
                     extra.append(a["plan"])
                 if i == 0 and a.get("note"):
                     extra.append(a["note"])
-                tail = paint(DIM, "  " + "，".join(extra)) if extra else ""
+                tail = paint(DIM, "  " + tr("，", ", ").join(extra)) if extra else ""
                 rows.append(lead + name + " " * max(1, w - vis)
                             + cell(g.get("h5"), SPAN["h5"], now) + gap + cell(g.get("d7"), SPAN["d7"], now) + tail)
     rows.append("")
-    rows.append(paint(DIM, "▶ 目前帳號  ★ *-auto 會選  ┃ 時間進度  ") + paint(BLUE, "藍") + paint(DIM, " 正常 ")
-                + paint(ORANGE, "橘") + paint(DIM, " 用得比時間快 ") + paint(RED, "紅") + paint(DIM, " ≥90%"))
+    rows.append(paint(DIM, tr("▶ 目前帳號  ★ *-auto 會選  ┃ 時間進度  ", "▶ current  ★ *-auto pick  ┃ time elapsed  "))
+                + paint(BLUE, tr("藍", "blue")) + paint(DIM, tr(" 正常 ", " fine  "))
+                + paint(ORANGE, tr("橘", "orange")) + paint(DIM, tr(" 用得比時間快 ", " ahead of time  "))
+                + paint(RED, tr("紅", "red")) + paint(DIM, " ≥90%"))
     return "\n".join(rows)
 
 
@@ -347,7 +415,8 @@ def watch(interval):
             stamp = time.strftime("%H:%M:%S")
             note = update.notice()
             out.write("\033[H\033[J" + table(data)
-                      + paint(DIM, f"\n每 {interval} 秒更新 · 上次 {stamp} · Ctrl-C 離開")
+                      + paint(DIM, tr(f"\n每 {interval} 秒更新 · 上次 {stamp} · Ctrl-C 離開",
+                                      f"\nupdates every {interval} s · last {stamp} · Ctrl-C to quit"))
                       + (paint(ORANGE, "\n↑ " + note) if note else "") + "\n")
             out.flush()
             time.sleep(interval)
@@ -434,26 +503,28 @@ def install_statusline(remove=False):
     except FileNotFoundError:
         st = {}
     except ValueError:
-        sys.exit(f"{SETTINGS} 不是合法 JSON，未修改")
+        sys.exit(tr(f"{SETTINGS} 不是合法 JSON，未修改", f"{SETTINGS} is not valid JSON; nothing was changed"))
     cur = (st.get("statusLine") or {}).get("command", "")
     # 用 PATH 上的路徑（Homebrew 的 Cellar 路徑升級後會變）
     mine = shlex.quote(shutil.which("ai-usage") or os.path.realpath(sys.argv[0])) + " statusline"
     ours = "ai-usage" in cur and " statusline" in cur
     if remove:
         if not ours:
-            return print("statusLine 沒有使用 ai-usage，不用移除")
+            return print(tr("statusLine 沒有使用 ai-usage，不用移除", "statusLine does not use ai-usage; nothing to remove"))
         prev = cur.split(" -- ", 1)[1] if " -- " in cur else ""
         if prev:
             st["statusLine"]["command"] = prev
         else:
             st.pop("statusLine", None)
-        msg = f"已還原成：{prev}" if prev else "已移除 statusLine"
+        msg = tr(f"已還原成：{prev}", f"Restored: {prev}") if prev else tr("已移除 statusLine", "Removed statusLine")
     else:
         if ours:
-            return print("已經裝好了：" + cur)
+            return print(tr("已經裝好了：", "Already installed: ") + cur)
         st["statusLine"] = {**(st.get("statusLine") or {}), "type": "command",
                             "command": mine + (f" -- {cur}" if cur else "")}
-        msg = "已設定 statusLine" + (f"（原本的 {cur} 照常顯示）" if cur else "") + "；新開的 Claude Code 就會看到"
+        msg = tr("已設定 statusLine" + (f"（原本的 {cur} 照常顯示）" if cur else "") + "；新開的 Claude Code 就會看到",
+                 "statusLine is set" + (f" (the previous {cur} is still shown)" if cur else "")
+                 + "; newly started Claude Code sessions will show it")
     if os.path.exists(SETTINGS):
         shutil.copy2(SETTINGS, SETTINGS + ".bak-ai-usage")
     os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
@@ -526,23 +597,20 @@ def statusline(argv):
     order = cfg["order"]
     others.sort(key=lambda n: order.index(n) if n in order else len(order))
     if others:
-        parts.append(paint(DIM, "其他 ") + "  ".join(f"{n} {fmt(cache[n].get('r') or {}, True)}" for n in others))
+        parts.append(paint(DIM, tr("其他 ", "others ")) + "  ".join(f"{n} {fmt(cache[n].get('r') or {}, True)}" for n in others))
     # 目前帳號快不能用時才提示，平常不吵
-    l5, h5 = window_left(me.get("h5"), 5, now)
-    l7, h7 = window_left(me.get("d7"), 168, now)
-    if me and (l5 < 15 or l7 < 10):
+    if me and (100 - pct(me.get("h5")) < 15 or 100 - pct(me.get("d7")) < 10):
         cand = []
         for n in others:
             r = cache[n].get("r") or {}
-            a5, b5 = window_left(r.get("h5"), 5, now)
-            a7, b7 = window_left(r.get("d7"), 168, now)
-            sc, _ = score(a5, b5, a7, b7, cfg["weights"].get(n, 1))
+            sc, _ = score_account(r.get("h5"), r.get("d7"), weight(cfg["weights"], n), now)
             if sc is not None:
                 cand.append((sc, n))
         if cand:
-            parts.append(paint(ORANGE, f"額度快用完 → /exit 後 claude-auto -c（{max(cand)[1]}）"))
+            parts.append(paint(ORANGE, tr(f"額度快用完 → /exit 後 claude-auto -c（{max(cand)[1]}）",
+                                          f"quota almost used up → /exit, then claude-auto -c ({max(cand)[1]})")))
         else:
-            parts.append(paint(RED, "所有帳號額度都快用完"))
+            parts.append(paint(RED, tr("所有帳號額度都快用完", "every account is almost out of quota")))
     print(paint(DIM, " │ ").join(parts))
 
 
@@ -601,14 +669,18 @@ def show_log(a):
             print(f"{time.strftime('%m/%d %H:%M', time.localtime(r['t']))}  {pad(who, 34)}{vals}  {paint(DIM, r.get('src', ''))}")
         return
     if not recs:
-        return print(f"還沒有記錄（{LOG_DIR}）。查詢用量時會自動記錄：ai-usage、*-usage、選單列 App、Claude Code 狀態列。")
+        return print(tr(f"還沒有記錄（{LOG_DIR}）。查詢用量時會自動記錄：ai-usage、*-usage、選單列 App、Claude Code 狀態列。",
+                        f"No records yet ({LOG_DIR}). Usage is recorded whenever it is queried: ai-usage, *-usage, "
+                        "the menu bar app and the Claude Code status line."))
     series = {}
     for r in recs:
         series.setdefault((r["tool"], r["account"], r.get("family")), []).append(r)
     n7 = 28
     names = {k: k[1] + (f" · {dict(FAMILIES).get(k[2], k[2])}" if k[2] else "") for k in series}
     w = max(width(v) for v in names.values()) + 2
-    print(paint(DIM, f"    {pad('', w)}{pad(f'7 天用量（最近 {days:g} 天）', n7 + 7)}   5 小時用量（最近 24 小時）"))
+    head7 = tr(f"7 天用量（最近 {days:g} 天）", f"7-day usage (last {days:g} days)")
+    head5 = tr("5 小時用量（最近 24 小時）", "5-hour usage (last 24 hours)")
+    print(paint(DIM, f"    {pad('', w)}{pad(head7, n7 + 7)}   {head5}"))
     for tool, title in TOOLS:
         keys = [k for k in series if k[0] == tool]
         if not keys:
@@ -626,8 +698,11 @@ def show_log(a):
                 v, reset = latest.get(key), latest.get(key + "_reset")
                 v = 0.0 if v is not None and reset and reset <= now else v
                 cur.append("  —" if v is None else f"{v:3.0f}%")
-            print(f"    {pad(names[k], w)}{d7} {cur[0]}   {h5} {cur[1]}  {paint(DIM, f'{len(rs)} 筆')}")
-    print(paint(DIM, f"\n左邊是最舊、右邊是現在；▁→█ = 0→100% 已用。逐筆：ai-usage log --raw　匯出：ai-usage log --csv > usage.csv"))
+            count = tr(f"{len(rs)} 筆", f"{len(rs)} record{'' if len(rs) == 1 else 's'}")
+            print(f"    {pad(names[k], w)}{d7} {cur[0]}   {h5} {cur[1]}  {paint(DIM, count)}")
+    print(paint(DIM, tr("\n左邊是最舊、右邊是現在；▁→█ = 0→100% 已用。逐筆：ai-usage log --raw　匯出：ai-usage log --csv > usage.csv",
+                        "\nOldest on the left, now on the right; ▁→█ = 0→100% used. "
+                        "Records: ai-usage log --raw   Export: ai-usage log --csv > usage.csv")))
 
 
 def shell_dir():
@@ -639,13 +714,13 @@ def shell_dir():
             import re
             opt = re.sub(r"/Cellar/([^/]+)/[^/]+/", r"/opt/\1/", d)
             return opt if opt != d and os.path.isdir(opt) else d
-    sys.exit("找不到 shell 函式檔")
+    sys.exit(tr("找不到 shell 函式檔", "Cannot find the shell function files"))
 
 
 def init(a):
     sh = a[0] if a else os.path.basename(os.environ.get("SHELL", "zsh"))
-    if sh not in ("zsh", "bash"):
-        sys.exit("用法：ai-usage init zsh|bash")
+    if sh not in ("zsh", "bash", "fish"):
+        sys.exit(tr("用法：ai-usage init zsh|bash|fish", "Usage: ai-usage init zsh|bash|fish"))
     import shlex
     print(f"source {shlex.quote(os.path.join(shell_dir(), 'ai-usage.' + sh))}")
 
@@ -654,8 +729,11 @@ def init(a):
 def main():
     a = sys.argv[1:]
     cmd = a[0] if a and not a[0].startswith("-") else "table"
+    if cmd in ("as", "alt", "auto", "native", "add"):  # 後面的參數是給工具的（包括 --help），所以最先處理
+        from . import launch
+        return launch.main(cmd, a[1:])
     if cmd in ("help", "-h", "--help") or "-h" in a or "--help" in a:
-        return print(__doc__)
+        return print(HELP)
     if a and a[0] in ("--version", "-V"):
         return print(f"ai-usage {__version__}")
     if cmd == "version":
@@ -675,7 +753,7 @@ def main():
         n = next((int(x) for x in a[1:] if x.isdigit()), 60)
         return watch(max(30, n))
     if cmd != "table":
-        print(__doc__)
+        print(HELP)
         sys.exit(1)
     if "--json" in a:
         data = fetch(fresh="--fresh" in a)

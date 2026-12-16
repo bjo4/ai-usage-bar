@@ -10,5 +10,5 @@
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>在終端機開啟所選帳號的 claude / codex / agy。</string>
+<key>NSAppleEventsUsageDescription</key><string>Opens claude / codex / agy in Terminal with the account you pick. 在終端機開啟所選帳號的 claude / codex / agy。</string>
 </dict></plist>

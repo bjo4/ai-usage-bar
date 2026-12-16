@@ -21,7 +21,7 @@ struct Account: Identifiable {
     let name: String
     let current: Bool
     let plan: String?
-    let note: String?        // 例如「2時前的記錄」
+    let note: String?        // 例如「2時前的記錄」/ "recorded 2h ago"
     let error: String?
     let windows: [Win]
 
@@ -62,21 +62,37 @@ struct ToolState {
     var updated: Date?
     var loading = false
 
-    /// 與 *-auto 相同的評分：倍數 × 7d 剩餘 / 距 7d 重置小時 × min(1, 5h 剩餘/40)
-    func best(_ tool: Tool, weights: [String: Double]) -> String? {
+    /// *-auto 會選的帳號（評分規則在 Score.swift，與指令相同）；同分取排前面的。Agy 看 Gemini 額度。
+    func best(_ tool: Tool, weights: [String: Double], now: Date = Date()) -> String? {
         var top: (String, Double)?
         for a in accounts where a.error == nil {
-            let d7 = a.d7?.left ?? 100, h5 = a.h5?.left ?? 100
-            if d7 < 3 { continue }
-            let h5soon = (a.h5?.resetsAt?.timeIntervalSinceNow ?? .infinity) < 1800
-            if h5 < 10, !h5soon { continue }
-            let hrs = max(1, (a.d7?.resetsAt?.timeIntervalSinceNow ?? 7 * 86400) / 3600)
-            let s = (weights[a.name] ?? 1) * d7 / hrs * (h5soon ? 1 : min(1, h5 / 40))
+            let h5 = a.h5?.scoreWindow, d7 = a.d7?.scoreWindow
+            if tool == .agy, h5 == nil, d7 == nil { continue }      // 這個帳號還沒有用量記錄
+            guard let s = Score.account(h5: h5, d7: d7, weight: weights[a.name] ?? 1,
+                                        now: now.timeIntervalSince1970) else { continue }
             if s > (top?.1 ?? -1) { top = (a.name, s) }
         }
         return top?.0
     }
 }
+
+// MARK: - 介面語言
+
+/// 中文或英文。順序：環境變數 AI_USAGE_LANG → 設定檔最上層的 "lang"（"zh" / "en"）→ macOS 的偏好語言 → 英文。
+/// 啟動時決定一次；改了設定檔要重開 App。
+let isZH: Bool = {
+    func pick(_ v: String?) -> Bool? {
+        guard let s = v?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+        return s.hasPrefix("zh") ? true : s.hasPrefix("en") ? false : nil
+    }
+    if let forced = pick(ProcessInfo.processInfo.environment["AI_USAGE_LANG"]) { return forced }
+    if let d = FileManager.default.contents(atPath: configPath), let root = json(d),
+       let forced = pick(root["lang"] as? String) { return forced }
+    return (Locale.preferredLanguages.first ?? "").lowercased().hasPrefix("zh")
+}()
+
+/// 依介面語言回傳中文或英文。兩種寫在一起，改文字時不會漏掉另一種。
+func L(_ zh: String, _ en: String) -> String { isZH ? zh : en }
 
 // MARK: - 設定檔 ~/.config/ai-usage/config.json（與 CLI 共用）
 
@@ -106,7 +122,7 @@ struct AppConfig {
             var tc = ToolConfig()
             if let v = x["default"] as? String { tc.defaultName = v }
             if let v = x["order"] as? [String] { tc.order = v }
-            if let v = x["weights"] as? [String: Any] { tc.weights = v.compactMapValues { num($0) } }
+            if let v = x["weights"] as? [String: Any] { tc.weights = v.mapValues { Score.weight($0) } }
             c.tools[t.prefix] = tc
         }
         return c
@@ -138,9 +154,18 @@ func openConfig() {
 func date(_ v: Any?) -> Date? { num(v).map { Date(timeIntervalSince1970: $0) } }
 func num(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) ?? (v as? NSNumber)?.doubleValue }
 
+/// 時間單位：「2時34分」或 "2h34m"
+let unitMin = L("分", "m"), unitHour = L("時", "h"), unitDay = L("天", "d")
+
 func rel(_ d: Date, from now: Date = Date()) -> String {
     let s = Int(abs(d.timeIntervalSince(now)))
-    if s < 3600 { return "\(max(1, s / 60))分" }
-    if s < 86400 { return "\(s / 3600)時\(s % 3600 / 60)分" }
-    return "\(s / 86400)天\(s % 86400 / 3600)時"
+    if s < 3600 { return "\(max(1, s / 60))\(unitMin)" }
+    if s < 86400 { return "\(s / 3600)\(unitHour)\(s % 3600 / 60)\(unitMin)" }
+    return "\(s / 86400)\(unitDay)\(s % 86400 / 3600)\(unitHour)"
+}
+
+/// 「3分前」/ "3m ago"
+func ago(_ d: Date, from now: Date = Date()) -> String {
+    let t = rel(d, from: now)
+    return L("\(t)前", "\(t) ago")
 }

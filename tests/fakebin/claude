@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake claude for the tests: prints the account, token and arguments it was started with.
+echo "CLAUDE acct=${AI_USAGE_ACCOUNT:-} tok=${CLAUDE_CODE_OAUTH_TOKEN:-none} args=$*"
+exit "${FAKE_EXIT:-0}"

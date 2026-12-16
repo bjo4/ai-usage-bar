@@ -10,7 +10,7 @@
 import json, os, re, shlex, subprocess, sys, time
 
 from . import __version__
-from .common import CACHE_DIR, CONFIG, HOME
+from .common import CACHE_DIR, CONFIG, HOME, tr
 
 REPO = "bjo4/ai-usage-bar"
 RELEASES = f"https://github.com/{REPO}/releases"
@@ -117,7 +117,7 @@ def how_to_upgrade():
         return f"curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | zsh"
     if "-packages" + os.sep in here:                                    # site-packages / dist-packages
         return f"{short(sys.executable)} -m pip install --upgrade ai-usage-bar"
-    return f"到 {RELEASES}/latest 下載"
+    return tr(f"到 {RELEASES}/latest 下載", f"download it from {RELEASES}/latest")
 
 
 def notice():
@@ -126,7 +126,10 @@ def notice():
         if not enabled():
             return None
         v = available()
-        return f"有新版 {v}（目前 {__version__}）　升級：{how_to_upgrade()}" if v else None
+        if not v:
+            return None
+        return tr(f"有新版 {v}（目前 {__version__}）　升級：{how_to_upgrade()}",
+                  f"Version {v} is available (you have {__version__}). Upgrade: {how_to_upgrade()}")
     except Exception:
         return None
 
@@ -142,15 +145,18 @@ def show():
 def report():
     """ai-usage version：目前版本，當場查一次最新版。"""
     cur = parse(__version__)
-    print(f"ai-usage {__version__ if any(cur) else '（版本不明）'}")
+    print(f"ai-usage {__version__ if any(cur) else tr('（版本不明）', '(unknown version)')}")
     v = latest(force=True)
     if not v:
-        print(f"查不到最新版本（連不上 GitHub）。可以到 {RELEASES} 看", file=sys.stderr)
+        print(tr(f"查不到最新版本（連不上 GitHub）。可以到 {RELEASES} 看",
+                 f"Could not find the latest version (GitHub is unreachable). See {RELEASES}"), file=sys.stderr)
         return 1
     if not any(cur):
-        print(f"最新版本 {v}：{RELEASES}/latest")
+        print(tr(f"最新版本 {v}：{RELEASES}/latest", f"Latest version {v}: {RELEASES}/latest"))
     elif parse(v) > cur:
-        print(f"有新版 {v}\n升級：{how_to_upgrade()}")
+        print(tr(f"有新版 {v}\n升級：{how_to_upgrade()}", f"Version {v} is available\nUpgrade: {how_to_upgrade()}"))
+    elif parse(v) == cur:
+        print(tr("已是最新版", "You are up to date"))
     else:
-        print("已是最新版" if parse(v) == cur else f"已是最新版（最新發佈的是 {v}）")
+        print(tr(f"已是最新版（最新發佈的是 {v}）", f"You are up to date (the latest release is {v})"))
     return 0

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Fake agy for the tests (macOS). Every call is appended to $FAKE_AGY_DIR/calls.log. Reads from $FAKE_AGY_DIR:
+#   usage.txt      what `agy usage` prints
+#   login-email    `agy login` signs in as this address (missing file -> the sign-in fails)
+#   login-invalid  if this file exists, `agy login --status` says the stored login is no longer valid
+echo "$*" >> "$FAKE_AGY_DIR/calls.log"
+case "${1:-}" in
+  usage) cat "$FAKE_AGY_DIR/usage.txt" 2>/dev/null ;;
+  login)
+    if [ "${2:-}" = --status ]; then
+      [ ! -f "$FAKE_AGY_DIR/login-invalid" ]; exit $?
+    fi
+    [ -f "$FAKE_AGY_DIR/login-email" ] || exit 1
+    value="x:$(printf '{"id_token_email":"%s"}' "$(cat "$FAKE_AGY_DIR/login-email")" | base64 | tr -d '\n')"
+    security add-generic-password -U -s gemini -a antigravity-unified -w "$value" ;;
+  *) echo "AGY args=$*" ;;
+esac

@@ -22,7 +22,7 @@ struct BarItem { let logo: String; let h5: Double?; let d7: Double?; let effecti
     if mode == .icon || items.allSatisfy({ $0.effective == nil }) {
         let low = items.contains { ($0.effective ?? 100) < 10 }
         let img = NSImage(systemSymbolName: low ? "gauge.with.dots.needle.0percent" : "gauge.with.dots.needle.67percent",
-                          accessibilityDescription: "AI 用量")!
+                          accessibilityDescription: L("AI 用量", "AI usage"))!
         img.isTemplate = true
         return img
     }
@@ -75,12 +75,14 @@ func level(_ left: Double?) -> Color {
     return l >= 50 ? .green : l >= 20 ? .orange : .red
 }
 
-/// 時長：5h 窗口顯示「2時34分」，7d 顯示「2天5時」
+/// 時長：5h 窗口顯示「2時34分」，7d 顯示「2天5時」（英文介面：2h34m、2d5h）
 func dur(_ t: TimeInterval) -> String {
     let s = Int(t)
-    if s < 3600 { return "\(s / 60)分" }
-    if s < 86400 { return s % 3600 / 60 == 0 ? "\(s / 3600)時" : "\(s / 3600)時\(s % 3600 / 60)分" }
-    return s % 86400 / 3600 == 0 ? "\(s / 86400)天" : "\(s / 86400)天\(s % 86400 / 3600)時"
+    if s < 3600 { return "\(s / 60)\(unitMin)" }
+    if s < 86400 {
+        return s % 3600 / 60 == 0 ? "\(s / 3600)\(unitHour)" : "\(s / 3600)\(unitHour)\(s % 3600 / 60)\(unitMin)"
+    }
+    return s % 86400 / 3600 == 0 ? "\(s / 86400)\(unitDay)" : "\(s / 86400)\(unitDay)\(s % 86400 / 3600)\(unitHour)"
 }
 
 let paceBlue = Color(red: 0.27, green: 0.52, blue: 0.93)
@@ -136,13 +138,14 @@ struct WinCell: View {
             }
             Meter(used: used, elapsed: e)
             if let r = w.resetsAt, e != nil {
-                Text("現在 \(dur(w.span - r.timeIntervalSince(now)))／\(dur(w.span))")
+                Text(L("現在 \(dur(w.span - r.timeIntervalSince(now)))／\(dur(w.span))",
+                       "now \(dur(w.span - r.timeIntervalSince(now))) / \(dur(w.span))"))
                     .font(.system(size: 9.5).monospacedDigit()).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(w.resetsAt.map { "重置於 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
+        .help(w.resetsAt.map { L("重置於 ", "Resets ") + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
     }
 }
 
@@ -170,15 +173,15 @@ struct AccountCard: View {
                 Circle().fill(a.current ? tool.tint : Color.primary.opacity(0.2)).frame(width: 6, height: 6)
                 Text(a.name).font(.system(size: 12.5, weight: .semibold))
                 if let p = a.plan { Badge(text: p, color: .secondary) }
-                if a.current { Badge(text: "使用中", color: tool.tint, filled: true) }
-                if best { Badge(text: "建議", color: .green) }
+                if a.current { Badge(text: L("使用中", "in use"), color: tool.tint, filled: true) }
+                if best { Badge(text: L("建議", "suggested"), color: .green) }
                 if let n = a.note { Text(n).font(.system(size: 9.5)).foregroundStyle(.tertiary) }
                 Spacer(minLength: 0)
                 Button { openInTerminal("\(tool.prefix)-as \(a.name)") } label: {
                     Image(systemName: "terminal").font(.system(size: 11))
                 }
                 .buttonStyle(.borderless).opacity(hover ? 1 : 0)
-                .help("在終端機執行 \(tool.prefix)-as \(a.name)")
+                .help(L("在終端機執行 \(tool.prefix)-as \(a.name)", "Run \(tool.prefix)-as \(a.name) in Terminal"))
             }
             if let e = a.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
@@ -230,22 +233,23 @@ struct ToolSection: View {
                 Text(tool.rawValue).font(.system(size: 13, weight: .bold))
                 if st.loading { ProgressView().controlSize(.mini) }
                 else if let u = st.updated {
-                    Text(rel(u, from: now) + "前").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Text(ago(u, from: now)).font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
                 Spacer()
                 Button { openInTerminal("\(tool.prefix)-auto") } label: {
                     Label("auto", systemImage: "wand.and.stars").font(.system(size: 10.5, weight: .medium))
                 }
                 .buttonStyle(.borderless)
-                .help("在終端機執行 \(tool.prefix)-auto（自動選帳號）")
+                .help(L("在終端機執行 \(tool.prefix)-auto（自動選帳號）",
+                        "Run \(tool.prefix)-auto in Terminal (picks the account for you)"))
                 Button(action: refresh) { Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .medium)) }
-                    .buttonStyle(.borderless).disabled(st.loading).help("重新整理")
+                    .buttonStyle(.borderless).disabled(st.loading).help(L("重新整理", "Refresh"))
             }
             if let e = st.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.red).lineLimit(3)
             }
             if st.accounts.isEmpty && st.error == nil {
-                HStack { ProgressView().controlSize(.small); Text("讀取中…").font(.caption).foregroundStyle(.secondary) }
+                HStack { ProgressView().controlSize(.small); Text(L("讀取中…", "Loading…")).font(.caption).foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity, minHeight: 40)
             }
             let best = st.accounts.count > 1 ? st.best(tool, weights: AppConfig.load().tool(tool).weights) : nil
@@ -264,25 +268,29 @@ struct UpdateBanner: View {
         case .available(let v):
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(.blue)
-                Text("有新版 \(v)").font(.system(size: 11.5, weight: .semibold))
+                Text(L("有新版 \(v)", "Version \(v) is available")).font(.system(size: 11.5, weight: .semibold))
                 if let cur = UpdateCheck.current {
-                    Text("目前 \(cur)").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Text(L("目前 \(cur)", "you have \(cur)")).font(.system(size: 10.5)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("下載") {
+                Button(L("下載", "Download")) {
                     if let u = URL(string: "\(UpdateCheck.releases)/latest") { NSWorkspace.shared.open(u) }
                 }
                 .buttonStyle(.borderless).font(.system(size: 11, weight: .medium))
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.blue.opacity(0.10)))
-            .help("Homebrew：brew upgrade --cask ai-usage；一行安裝：重新執行安裝指令；或下載 zip 覆蓋")
+            .help(L("Homebrew：brew upgrade --cask ai-usage；一行安裝：重新執行安裝指令；或下載 zip 覆蓋",
+                    "Homebrew: brew upgrade --cask ai-usage; one-line installer: run the install command again; "
+                    + "or download the zip and replace the app"))
         case .checking:
-            note("正在檢查更新…", icon: nil)
+            note(L("正在檢查更新…", "Checking for updates…"), icon: nil)
         case .upToDate:
-            note("已是最新版" + (UpdateCheck.current.map { "（\($0)）" } ?? ""), icon: "checkmark.circle")
+            note(L("已是最新版", "You are up to date") + (UpdateCheck.current.map { L("（\($0)）", " (\($0))") } ?? ""),
+                 icon: "checkmark.circle")
         case .failed:
-            note("查不到最新版本（連不上 GitHub）", icon: "exclamationmark.triangle")
+            note(L("查不到最新版本（連不上 GitHub）", "Could not find the latest version (GitHub is unreachable)"),
+                 icon: "exclamationmark.triangle")
         }
     }
 
@@ -301,23 +309,24 @@ struct Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("AI 用量").font(.system(size: 15, weight: .bold))
+                Text(L("AI 用量", "AI Usage")).font(.system(size: 15, weight: .bold))
                 Spacer()
                 Button { store.refreshAll() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help("全部更新").disabled(store.anyLoading)
+                    .buttonStyle(.borderless).help(L("全部更新", "Refresh all")).disabled(store.anyLoading)
                 Menu {
-                    Picker("選單列顯示", selection: $barMode) {
-                        ForEach(BarMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker(L("選單列顯示", "Menu bar shows"), selection: $barMode) {
+                        ForEach(BarMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Toggle("登入時啟動", isOn: Binding(
+                    Toggle(L("登入時啟動", "Open at login"), isOn: Binding(
                         get: { SMAppService.mainApp.status == .enabled },
                         set: { on in try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }))
-                    Button("編輯設定檔…") { openConfig() }
-                    Button("檢查更新" + (UpdateCheck.current.map { "（目前 \($0)）" } ?? "")) {
+                    Button(L("編輯設定檔…", "Edit config file…")) { openConfig() }
+                    Button(L("檢查更新", "Check for updates")
+                           + (UpdateCheck.current.map { L("（目前 \($0)）", " (current \($0))") } ?? "")) {
                         Task { await store.checkUpdate(manual: true) }
                     }
                     Divider()
-                    Button("結束 AI Usage") { NSApp.terminate(nil) }
+                    Button(L("結束 AI Usage", "Quit AI Usage")) { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
@@ -328,9 +337,13 @@ struct Panel: View {
                 }
             }
             if store.visibleTools.isEmpty {
-                Text("找不到 Claude Code、Codex 或 Antigravity CLI 的登入。").font(.caption).foregroundStyle(.secondary)
+                Text(L("找不到 Claude Code、Codex 或 Antigravity CLI 的登入。",
+                       "No Claude Code, Codex or Antigravity CLI login was found."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            Text("長條為已用 %、白線為時間進度（藍＝沒超前、橘＝用得比時間快）・選單列圓環為剩餘・「建議」與 *-auto 評分相同")
+            Text(L("長條為已用 %、白線為時間進度（藍＝沒超前、橘＝用得比時間快）・選單列圓環為剩餘・「建議」與 *-auto 評分相同",
+                   "Bars show % used; the white line is time elapsed (blue = on pace, orange = ahead of time) · "
+                   + "menu bar rings show what is left · “suggested” is the account *-auto would pick"))
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary)
         }
         .padding(14)

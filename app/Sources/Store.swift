@@ -1,8 +1,10 @@
 // 狀態：定時抓三個工具的用量
 import SwiftUI
 
+/// rawValue 存在使用者的偏好設定裡（@AppStorage("barMode")），不要改；顯示用 title。
 enum BarMode: String, CaseIterable {
     case rings = "圓環", icon = "只有圖示"
+    var title: String { self == .rings ? L("圓環", "Rings") : L("只有圖示", "Icon only") }
 }
 
 /// 在背景執行緒抓一個工具的用量
@@ -88,7 +90,7 @@ final class Store {
         let prev = Dictionary(s.accounts.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         s.accounts = r.accounts.map { a in
             guard let e = a.error, let old = prev[a.name], old.error == nil, !old.windows.isEmpty else { return a }
-            return Account(name: a.name, current: a.current, plan: old.plan, note: "暫時無法更新（\(e)）", error: nil, windows: old.windows)
+            return Account(name: a.name, current: a.current, plan: old.plan, note: L("暫時無法更新（\(e)）", "could not update (\(e))"), error: nil, windows: old.windows)
         }
         s.error = nil
         s.updated = Date()

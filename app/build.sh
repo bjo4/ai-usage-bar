@@ -1,9 +1,9 @@
 #!/bin/zsh
-# 編譯選單列 App（需要 Xcode Command Line Tools）
-#   app/build.sh                 編譯本機架構，安裝到 ~/Applications 並開啟
-#   app/build.sh --universal     同時編 arm64 + x86_64
-#   app/build.sh --out <資料夾>  .app 放到指定資料夾（不覆蓋 ~/Applications）
-#   app/build.sh --no-open       裝好不開啟
+# Build the menu bar app (needs the Xcode Command Line Tools).   編譯選單列 App
+#   app/build.sh                 build for this machine, install into ~/Applications and open it
+#   app/build.sh --universal     build for arm64 and x86_64
+#   app/build.sh --out <folder>  put the .app in that folder (~/Applications is left alone)
+#   app/build.sh --no-open       do not open it afterwards
 set -e
 OUT="$HOME/Applications"; OPEN=1; UNIVERSAL=0
 while (( $# )); do
@@ -34,4 +34,4 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Inf
 codesign -s - --force "$APP" 2>/dev/null
 rm -rf "$BUILD"
 (( OPEN )) && open "$APP"
-echo "已建置：$APP（v$VERSION）"
+echo "Built $APP (v$VERSION)"

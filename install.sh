@@ -1,21 +1,36 @@
 #!/bin/zsh
-# AI Usage Bar 安裝程式
+# AI Usage Bar installer (macOS)   安裝程式
 #
-#   一行安裝（不用 git、不用 Xcode）：
+#   One line, no git or Xcode needed:
 #     curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/install.sh | zsh
-#   選項（放在 | zsh -s -- 後面）：
-#     --no-app       只裝指令與 zsh 函式
-#     --app-only     只裝選單列 App
-#     --build        App 從原始碼編譯（需要 Xcode Command Line Tools）
-#     --version vX   指定版本（預設最新 Release）
-#   從 clone 下來的資料夾執行：./install.sh（App 會從原始碼編譯）
+#   Options (after `| zsh -s --`):
+#     --no-app       commands and zsh functions only
+#     --app-only     menu bar app only
+#     --build        build the app from source (needs the Xcode Command Line Tools)
+#     --version vX   a specific version (default: the latest release)
+#   From a clone: ./install.sh (the app is built from source)
 #
-# 會做的事：指令 symlink 到 ~/.local/bin、~/.zshrc 加一行 source、建立 ~/.config/ai-usage/config.json、
-# App 裝到 ~/Applications。解除安裝：uninstall.sh。
+# What it does: links the commands into ~/.local/bin, adds one `source` line to ~/.zshrc, creates
+# ~/.config/ai-usage/config.json and puts the app in ~/Applications. To remove it all: uninstall.sh.
+# 會做的事：指令 symlink 到 ~/.local/bin、~/.zshrc 加一行 source、建立設定檔、App 裝到 ~/Applications。
 set -e
 REPO="bjo4/ai-usage-bar"
 BIN="$HOME/.local/bin"
 CONFIG="$HOME/.config/ai-usage/config.json"
+
+# Messages in Chinese or English, chosen like the commands do:
+# AI_USAGE_LANG, "lang" in the config file, the terminal's locale, the macOS language.
+LANG_PICK="${AI_USAGE_LANG:-}"
+[[ -n $LANG_PICK ]] || LANG_PICK="$(sed -n 's/.*"lang" *: *"\([A-Za-z]*\)".*/\1/p' "$CONFIG" 2>/dev/null | head -1)"
+if [[ -z $LANG_PICK ]]; then
+  LANG_PICK="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+  [[ -n $LANG_PICK && $LANG_PICK != C && $LANG_PICK != POSIX && $LANG_PICK != C.* && $LANG_PICK != POSIX.* ]] ||
+    LANG_PICK="$(defaults read -g AppleLanguages 2>/dev/null | sed -n 's/^ *"\{0,1\}\([A-Za-z-]*\).*/\1/p' | sed -n '2p')"
+fi
+[[ ${LANG_PICK:l} == zh* ]] && ZH=1 || ZH=0
+say() { if (( ZH )); then print -r -- "$1"; else print -r -- "$2"; fi }      # say "中文" "English"
+die() { say "$1" "$2" >&2; exit 1 }
+
 WANT_CLI=1; WANT_APP=1; BUILD=0; TAG=""
 while (( $# )); do
   case $1 in
@@ -23,17 +38,18 @@ while (( $# )); do
     --app-only) WANT_CLI=0 ;;
     --build) BUILD=1 ;;
     --version) TAG="$2"; shift ;;
-    *) echo "未知選項：$1" >&2; exit 1 ;;
+    *) die "未知選項：$1" "Unknown option: $1" ;;
   esac; shift
 done
-[[ $(uname) == Darwin ]] || {
-  echo "這個安裝程式只支援 macOS。Linux / WSL 請用：" >&2
-  echo "  uv tool install git+https://github.com/$REPO    （或 pipx install git+https://github.com/$REPO）" >&2
-  echo "  echo 'eval \"\$(ai-usage init bash)\"' >> ~/.bashrc" >&2
-  exit 1; }
+if [[ $(uname) != Darwin ]]; then
+  say "這個安裝程式只支援 macOS。Linux / WSL 請用：" "This installer is for macOS. On Linux / WSL use:" >&2
+  print -r -- "  uv tool install ai-usage-bar        # or: pipx install ai-usage-bar" >&2
+  print -r -- "  echo 'eval \"\$(ai-usage init bash)\"' >> ~/.bashrc" >&2
+  exit 1
+fi
 
-# 從 clone 的資料夾執行 → 用本地檔案；用 curl | zsh 執行 → 下載 Release
-SCRIPT="${(%):-%x}"   # 用 curl | zsh 執行時不是檔案路徑
+# Run from a clone → use the local files; run as `curl | zsh` → download the release.
+SCRIPT="${(%):-%x}"   # not a file path when run as curl | zsh
 ROOT="${SCRIPT:A:h}"
 if [[ -f "$SCRIPT" && "${SCRIPT:t}" == install.sh && -f "$ROOT/bin/claude-usage" ]]; then
   LOCAL=1
@@ -41,29 +57,34 @@ if [[ -f "$SCRIPT" && "${SCRIPT:t}" == install.sh && -f "$ROOT/bin/claude-usage"
 else
   LOCAL=0
   if [[ -z $TAG ]]; then
-    TAG="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
-    [[ -n $TAG ]] || { echo "查不到最新版本（GitHub API 失敗）" >&2; exit 1; }
+    # Where releases/latest redirects to (the API would work too, but it is rate limited per IP address).
+    TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p')"
+    [[ $TAG == v[0-9]* ]] || die "查不到最新版本（連不上 GitHub？）。可以用 --version v1.6.0 指定版本" \
+                                 "Cannot find the latest version (is GitHub reachable?). You can name one with --version v1.6.0"
   fi
   ROOT="$HOME/.local/share/ai-usage-bar"
-  echo "下載 AI Usage Bar $TAG…"
+  say "下載 AI Usage Bar $TAG…" "Downloading AI Usage Bar $TAG…"
   TMP="$(mktemp -d)"
   curl -fsSL "https://github.com/$REPO/archive/refs/tags/$TAG.tar.gz" | tar -xz -C "$TMP"
-  rm -rf "$ROOT"; mkdir -p "${ROOT:h}"
+  [[ -f "$(print -r -- "$TMP"/ai-usage-bar-*/bin/ai-usage(N[1]))" ]] || die "下載失敗：$TAG" "Download failed: $TAG"
+  rm -rf "${ROOT:?}"; mkdir -p "${ROOT:h}"
   mv "$TMP"/ai-usage-bar-* "$ROOT"
-  rm -rf "$TMP"
+  rm -rf "${TMP:?}"
 fi
 
 if (( WANT_CLI )); then
-  command -v python3 >/dev/null || { echo "需要 python3（xcode-select --install 或 brew install python）" >&2; exit 1; }
+  command -v python3 >/dev/null || die "需要 python3（xcode-select --install 或 brew install python）" \
+                                       "python3 is needed (xcode-select --install, or brew install python)"
   mkdir -p "$BIN"
-  rm -f "$BIN/aiu_common.py"   # 1.1.0 以前的檔案
+  rm -f "$BIN/aiu_common.py"   # a file from before 1.1.0
   for f in ai-usage claude-usage codex-usage agy-account; do
     if [[ -e "$BIN/$f" && ! -L "$BIN/$f" ]]; then
-      mv "$BIN/$f" "$BIN/$f.bak"; echo "已備份舊的 $BIN/$f → $f.bak"
+      mv "$BIN/$f" "$BIN/$f.bak"; say "已備份舊的 $BIN/$f → $f.bak" "Kept the old $BIN/$f as $f.bak"
     fi
     ln -sf "$ROOT/bin/$f" "$BIN/$f"
   done
-  echo "✓ 指令：ai-usage、claude-usage、codex-usage、agy-account（$BIN）"
+  say "✓ 指令：ai-usage、claude-usage、codex-usage、agy-account（$BIN）" \
+      "✓ Commands: ai-usage, claude-usage, codex-usage, agy-account ($BIN)"
 
   if [[ ! -f $CONFIG ]]; then
     mkdir -p "${CONFIG:h}"
@@ -74,23 +95,25 @@ if (( WANT_CLI )); then
   "agy":    { "order": [], "weights": {} }
 }
 JSON
-    echo "✓ 設定檔：$CONFIG"
+    say "✓ 設定檔：$CONFIG" "✓ Config file: $CONFIG"
   fi
 
   if ! grep -q "shell/ai-usage.zsh" "$HOME/.zshrc" 2>/dev/null; then
-    { echo; echo "# Claude Code / Codex / Antigravity 多帳號切換（ai-usage-bar）"; echo "source \"$ROOT/shell/ai-usage.zsh\""; } >> "$HOME/.zshrc"
-    echo "✓ zsh 函式：已加到 ~/.zshrc"
+    { echo; echo "# ai-usage-bar: several Claude Code / Codex / Antigravity accounts (claude-as, codex-alt, ai-auto…)"
+      echo "source \"$ROOT/shell/ai-usage.zsh\""; } >> "$HOME/.zshrc"
+    say "✓ zsh 函式：已加到 ~/.zshrc" "✓ zsh functions: added to ~/.zshrc"
   fi
   [[ ":$PATH:" == *":$BIN:"* ]] || {
     grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.zshrc" 2>/dev/null ||
       echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
-    echo "✓ 已把 ~/.local/bin 加到 PATH"
+    say "✓ 已把 ~/.local/bin 加到 PATH" "✓ Added ~/.local/bin to PATH"
   }
 fi
 
 if (( WANT_APP )); then
   if (( BUILD )); then
-    command -v swiftc >/dev/null || { echo "編譯 App 需要 Xcode Command Line Tools：xcode-select --install" >&2; exit 1; }
+    command -v swiftc >/dev/null || die "編譯 App 需要 Xcode Command Line Tools：xcode-select --install" \
+                                        "Building the app needs the Xcode Command Line Tools: xcode-select --install"
     "$ROOT/app/build.sh" ${AI_USAGE_NO_OPEN:+--no-open}
   else
     ZIP="AI-Usage-${TAG#v}.zip"
@@ -101,12 +124,19 @@ if (( WANT_APP )); then
     rm -rf "$HOME/Applications/AI Usage.app"
     ditto -x -k "$TMP/$ZIP" "$HOME/Applications"
     xattr -dr com.apple.quarantine "$HOME/Applications/AI Usage.app" 2>/dev/null || true
-    rm -rf "$TMP"
-    echo "✓ App：~/Applications/AI Usage.app"
+    rm -rf "${TMP:?}"
+    say "✓ App：~/Applications/AI Usage.app" "✓ App: ~/Applications/AI Usage.app"
     [[ -n $AI_USAGE_NO_OPEN ]] || open "$HOME/Applications/AI Usage.app"
   fi
 fi
 
 echo
-echo "完成。開新的終端機（或執行 source ~/.zshrc）後可用 claude-as / codex-as / agy-as 等指令。"
-echo "帳號設定：$CONFIG"
+if (( WANT_CLI )); then
+  say "完成。開新的終端機（或執行 source ~/.zshrc）後可用 claude-as / codex-as / agy-as / ai-auto 等指令。" \
+      "Done. Open a new terminal (or run: source ~/.zshrc) to use claude-as, codex-as, agy-as, ai-auto and the others."
+  say "用 bash 或 fish：把 eval \"\$(ai-usage init bash)\" 加到 ~/.bashrc，或把 ai-usage init fish | source 加到 ~/.config/fish/config.fish。" \
+      "bash or fish: add  eval \"\$(ai-usage init bash)\"  to ~/.bashrc, or  ai-usage init fish | source  to ~/.config/fish/config.fish."
+  say "帳號設定：$CONFIG" "Accounts and options: $CONFIG"
+else
+  say "完成。" "Done."
+fi

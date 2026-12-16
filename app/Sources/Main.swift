@@ -1,5 +1,6 @@
 // AI Usage — macOS 選單列 App：顯示 Claude Code / Codex / Antigravity CLI 各帳號的用量。
-// 測試：AIUsage --dump 印出資料；AIUsage --render <資料夾> 把面板與選單列圖示存成 PNG。
+// 測試：AIUsage --dump 印出資料；AIUsage --render <資料夾> 把面板與選單列圖示存成 PNG；
+//       AIUsage --selftest <tests/score_vectors.json> 用和指令同一組案例驗證評分。
 import SwiftUI
 import AppKit
 
@@ -19,14 +20,16 @@ func dump() {
     let results = fetchAllSync()
     for t in Tool.allCases {
         guard let r = results[t] else { continue }
-        print("== \(t.rawValue)\(r.available ? "" : "（未偵測到）")")
+        print("== \(t.rawValue)\(r.available ? "" : L("（未偵測到）", " (not detected)"))")
         for a in r.accounts {
             let w = a.windows.map { "\($0.group ?? "")\($0.label)=\($0.left.map { String(Int($0)) } ?? "-")%/\($0.resetsAt.map { rel($0) } ?? "-")" }
             print("  \(a.current ? "▶" : " ") \(a.name) \(a.plan ?? "") \(a.note ?? "") \(a.error ?? "") \(w.joined(separator: " "))")
         }
     }
-    print("== 版本 目前 \(UpdateCheck.current ?? "?")，最新 \(UpdateCheck.latest(force: false) ?? "?")，"
-          + (UpdateCheck.available().map { "有新版 \($0)" } ?? "沒有新版") + (UpdateCheck.enabled ? "" : "（自動檢查已關閉）"))
+    let cur = UpdateCheck.current ?? "?", latest = UpdateCheck.latest(force: false) ?? "?"
+    print(L("== 版本 目前 \(cur)，最新 \(latest)，", "== version: current \(cur), latest \(latest), ")
+          + (UpdateCheck.available().map { L("有新版 \($0)", "\($0) is available") } ?? L("沒有新版", "no newer version"))
+          + (UpdateCheck.enabled ? "" : L("（自動檢查已關閉）", " (automatic check is off)")))
 }
 
 func savePNG(_ img: NSImage, _ path: String, bg: NSColor? = nil, scale: CGFloat = 2) {
@@ -63,6 +66,9 @@ struct Main {
     static func main() {
         let args = CommandLine.arguments
         if args.contains("--dump") { return dump() }
+        if let i = args.firstIndex(of: "--selftest") {
+            exit(i + 1 < args.count ? selftest(args[i + 1]) : 2)
+        }
         if let i = args.firstIndex(of: "--render"), i + 1 < args.count {
             return MainActor.assumeIsolated { render(args[i + 1]) }
         }

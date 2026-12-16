@@ -1,0 +1,21 @@
+#!/bin/bash
+# ps for the tests. Everything goes to the real ps, with one change: in the list the package uses to look
+# for a running agy (`ps -axo pid=,comm=`), agy processes that do not belong to the test are left out.
+# Otherwise an agy that happens to run on this machine (the menu bar app asks `agy usage` every few minutes,
+# or you are using agy yourself) would make every account look busy.
+# FAKE_PS_KEEP = path prefix of the agy processes that do belong to the test (empty: none do).
+self="$(cd "$(dirname "$0")" && pwd)"
+real=""
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  if [ "$d" != "$self" ] && [ -x "$d/ps" ]; then real="$d/ps"; break; fi
+done
+[ -n "$real" ] || { echo "ps: not found" >&2; exit 127; }
+if [ "$*" = "-axo pid=,comm=" ]; then
+  "$real" "$@" | awk -v keep="${FAKE_PS_KEEP:-}" '{
+    path = $0; sub(/^ *[0-9]+ +/, "", path); n = split(path, part, "/")
+    if (part[n] == "agy" && (keep == "" || index(path, keep) != 1)) next
+    print }'
+else
+  exec "$real" "$@"
+fi
