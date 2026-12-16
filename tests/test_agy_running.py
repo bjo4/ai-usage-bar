@@ -56,21 +56,21 @@ def test_nothing_called_agy(monkeypatch):
     FakePs(monkeypatch, lambda: OTHERS)
     t = time.time()
     assert agy.agy_running() == []
-    assert time.time() - t < 0.5
+    assert time.time() - t < 2
 
 
 def test_a_session_is_reported_at_once(monkeypatch):
     FakePs(monkeypatch, lambda: OTHERS + [SESSION])
     t = time.time()
     assert agy.agy_running() == ["101"]
-    assert time.time() - t < 0.5, "an agy that is in use must not be waited for"
+    assert time.time() - t < 2, "an agy that is in use must not be waited for (waiting would take 5 s)"
 
 
 def test_a_session_next_to_a_query_is_reported_at_once(monkeypatch):
     FakePs(monkeypatch, lambda: [QUERY, SESSION])
     t = time.time()
     assert sorted(agy.agy_running()) == ["101", "202"]
-    assert time.time() - t < 0.5
+    assert time.time() - t < 2
 
 
 def test_a_usage_query_is_waited_for(monkeypatch):

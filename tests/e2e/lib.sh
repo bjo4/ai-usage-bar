@@ -64,17 +64,21 @@ secret_names() {    # stored names that start with $1, on one line
 }
 
 # ---- fake usage data -----------------------------------------------------------------
+# Reset times count from the moment the data is written (not from the start of the script), so the scores
+# the tests expect do not drift on a slow machine.
 claude_cache() {    # personal: weekly % used, hours until the reset; then the same two for work
+  local now; now="$(date +%s)"
   cat > "$HOME/.cache/ai-usage/claude-usage.json" <<J
-{"personal": {"at": $(date +%s), "r": {"h5": {"pct": 10, "resetsAt": $((NOW + 7200))}, "d7": {"pct": $1, "resetsAt": $((NOW + $2 * 3600))}}},
- "work":     {"at": $(date +%s), "r": {"h5": {"pct": 10, "resetsAt": $((NOW + 7200))}, "d7": {"pct": $3, "resetsAt": $((NOW + $4 * 3600))}}}}
+{"personal": {"at": $now, "r": {"h5": {"pct": 10, "resetsAt": $((now + 7200))}, "d7": {"pct": $1, "resetsAt": $((now + $2 * 3600))}}},
+ "work":     {"at": $now, "r": {"h5": {"pct": 10, "resetsAt": $((now + 7200))}, "d7": {"pct": $3, "resetsAt": $((now + $4 * 3600))}}}}
 J
 }
 codex_resp() {      # access token, weekly % used, hours until the reset
+  local now; now="$(date +%s)"
   cat > "$FAKE_CURL_DIR/codex-$1.json" <<J
 {"plan_type": "plus", "email": "x@example.com", "rate_limit": {
-  "primary_window": {"used_percent": 5, "limit_window_seconds": 18000, "reset_at": $((NOW + 9000))},
-  "secondary_window": {"used_percent": $2, "limit_window_seconds": 604800, "reset_at": $((NOW + $3 * 3600))}}}
+  "primary_window": {"used_percent": 5, "limit_window_seconds": 18000, "reset_at": $((now + 9000))},
+  "secondary_window": {"used_percent": $2, "limit_window_seconds": 604800, "reset_at": $((now + $3 * 3600))}}}
 J
 }
 

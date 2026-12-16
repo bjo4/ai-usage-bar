@@ -35,6 +35,7 @@ chk "a score that is off by 0.1% is reported" '(( rc == 1 )) && [[ "$out" == *"1
 echo "== the app reads what the commands write"
 echo sk-ant-oat01-FAKEWORK | claude-usage --add work 2>/dev/null
 echo "{\"checked\": $NOW, \"latest\": \"0.0.1\"}" > "$HOME/.cache/ai-usage/update.json"
+NOW="$(date +%s)"          # the times below are checked as "1h59m": count them from this moment
 IN='{"rate_limits":{"five_hour":{"used_percentage":41,"resets_at":'$((NOW+7200))'},"seven_day":{"used_percentage":37,"resets_at":'$((NOW+90000))'}}}'
 echo "$IN" | AI_USAGE_ACCOUNT=work ai-usage statusline >/dev/null
 out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"

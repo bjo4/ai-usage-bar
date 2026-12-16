@@ -42,6 +42,7 @@ def run(monkeypatch, capsys):
             return {"at": int(NOW), "tools": {t: v for t, v in tools.items() if only is None or t in only}}
 
         monkeypatch.setattr(cli, "fetch", fake_fetch)
+        monkeypatch.setattr(time, "time", lambda: NOW)       # the scores below are exact only at this moment
         monkeypatch.setattr(cli, "launchable", lambda t: t in on_path)
         monkeypatch.setattr(agy, "agy_running", lambda: list(agy_pids))
         monkeypatch.delenv("AGY_FAMILY", raising=False)
