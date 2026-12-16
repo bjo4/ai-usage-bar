@@ -607,6 +607,7 @@ def main():
     save_overview(data)
     print(table(data))
     if note.result():
+        sys.stdout.flush()
         print(paint(ORANGE, "↑ " + note.result()), file=sys.stderr)
 
 

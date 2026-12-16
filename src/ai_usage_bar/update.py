@@ -135,6 +135,7 @@ def show():
     """表格印完後呼叫：有新版就在 stderr 多印一行。"""
     n = notice()
     if n:
+        sys.stdout.flush()      # 輸出被導到檔案或 pipe 時，提示才會排在表格後面
         print("\n↑ " + n, file=sys.stderr)
 
 
