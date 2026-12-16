@@ -254,6 +254,47 @@ struct ToolSection: View {
     }
 }
 
+/// 標題下方的一列：有新版時顯示（可點開下載頁）；手動檢查時顯示進度與結果
+struct UpdateBanner: View {
+    let status: UpdateStatus
+    var body: some View {
+        switch status {
+        case .idle:
+            EmptyView()
+        case .available(let v):
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(.blue)
+                Text("有新版 \(v)").font(.system(size: 11.5, weight: .semibold))
+                if let cur = UpdateCheck.current {
+                    Text("目前 \(cur)").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("下載") {
+                    if let u = URL(string: "\(UpdateCheck.releases)/latest") { NSWorkspace.shared.open(u) }
+                }
+                .buttonStyle(.borderless).font(.system(size: 11, weight: .medium))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.blue.opacity(0.10)))
+            .help("Homebrew：brew upgrade --cask ai-usage；一行安裝：重新執行安裝指令；或下載 zip 覆蓋")
+        case .checking:
+            note("正在檢查更新…", icon: nil)
+        case .upToDate:
+            note("已是最新版" + (UpdateCheck.current.map { "（\($0)）" } ?? ""), icon: "checkmark.circle")
+        case .failed:
+            note("查不到最新版本（連不上 GitHub）", icon: "exclamationmark.triangle")
+        }
+    }
+
+    private func note(_ text: String, icon: String?) -> some View {
+        HStack(spacing: 5) {
+            if let icon { Image(systemName: icon).font(.system(size: 10.5)) } else { ProgressView().controlSize(.mini) }
+            Text(text).font(.system(size: 11))
+        }
+        .foregroundStyle(.secondary)
+    }
+}
+
 struct Panel: View {
     @Bindable var store: Store
     @AppStorage("barMode") var barMode: BarMode = .rings
@@ -272,11 +313,15 @@ struct Panel: View {
                         get: { SMAppService.mainApp.status == .enabled },
                         set: { on in try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }))
                     Button("編輯設定檔…") { openConfig() }
+                    Button("檢查更新" + (UpdateCheck.current.map { "（目前 \($0)）" } ?? "")) {
+                        Task { await store.checkUpdate(manual: true) }
+                    }
                     Divider()
                     Button("結束 AI Usage") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
+            UpdateBanner(status: store.update)
             ForEach(store.visibleTools, id: \.self) { t in
                 ToolSection(tool: t, st: store.states[t] ?? ToolState(), now: store.now) {
                     Task { await store.refresh(t, manual: true) }

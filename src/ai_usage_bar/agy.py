@@ -294,6 +294,8 @@ def main():
             for fam, label in FAMILIES.items():
                 u = r["usage"].get(fam, {})
                 print(f"    {label:<24} 5h {fmt(u.get('5h')):<22} 週 {fmt(u.get('7d'))}")
+        from . import update
+        update.show()
     else:
         print(__doc__)
         sys.exit(1)

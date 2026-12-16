@@ -247,6 +247,8 @@ def main():
             extra += f"  （{int((now - a['cachedAt']) // 60)} 分鐘前的資料）"
         print(f"{mark}{a['name']:<{w}}{pad(cols[0], COL)}{cols[1]}{extra}")
     print("\n▶ = 目前帳號；時間為重置時間（本地時區）；5 小時窗未開始時顯示 —")
+    from . import update
+    update.show()
 
 
 if __name__ == "__main__":

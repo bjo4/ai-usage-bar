@@ -10,6 +10,7 @@
   ai-usage log [--days N] [--tool T] [--account A]
                                    用量記錄：每個帳號的用量曲線（預設 7 天）；--raw 逐筆、--csv 匯出、--path 位置
   ai-usage init zsh|bash           印出載入 claude-as 等 shell 函式的指令：eval "$(ai-usage init zsh)"
+  ai-usage version                 目前版本，並檢查有沒有新版（--version 只印版本，不連網）
 
 表格：▶ 目前帳號　★ *-auto 會選的帳號　┃ 時間進度（這個窗口過了多久）
 顏色：藍 = 正常　橘 = 用得比時間快　紅 = 用了 90% 以上
@@ -18,10 +19,14 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
 選單列 App 和 claude-usage 就不必再查這個帳號），其他帳號讀快取。
 目前帳號的名稱取自環境變數 AI_USAGE_ACCOUNT（claude / claude-as / claude-alt / claude-auto 會設定）；
 沒有這個變數（例如直接執行 claude 執行檔）時，名稱後面加「?」，只顯示、不寫快取和記錄。
+
+有新版時，表格最後會多一行提示（一天最多向 GitHub 查一次版本號）。
+關掉：AI_USAGE_NO_UPDATE_CHECK=1，或設定檔最上層加 "update_check": false。
 """
 import fcntl, json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
+from . import __version__, update
 from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, renamed,
                      score, width, window_left)
 
@@ -262,8 +267,10 @@ def watch(interval):
             data = fetch()
             save_overview(data)
             stamp = time.strftime("%H:%M:%S")
+            note = update.notice()
             out.write("\033[H\033[J" + table(data)
-                      + paint(DIM, f"\n每 {interval} 秒更新 · 上次 {stamp} · Ctrl-C 離開") + "\n")
+                      + paint(DIM, f"\n每 {interval} 秒更新 · 上次 {stamp} · Ctrl-C 離開")
+                      + (paint(ORANGE, "\n↑ " + note) if note else "") + "\n")
             out.flush()
             time.sleep(interval)
     except KeyboardInterrupt:
@@ -571,6 +578,10 @@ def main():
     cmd = a[0] if a and not a[0].startswith("-") else "table"
     if cmd in ("help", "-h", "--help") or "-h" in a or "--help" in a:
         return print(__doc__)
+    if a and a[0] in ("--version", "-V"):
+        return print(f"ai-usage {__version__}")
+    if cmd == "version":
+        sys.exit(update.report())
     if cmd == "statusline":
         return statusline(a[1:])
     if cmd == "log":
@@ -586,11 +597,17 @@ def main():
     if cmd != "table":
         print(__doc__)
         sys.exit(1)
-    data = fetch(fresh="--fresh" in a)
-    save_overview(data)
     if "--json" in a:
+        data = fetch(fresh="--fresh" in a)
+        save_overview(data)
         return print(json.dumps(data, ensure_ascii=False))
+    with ThreadPoolExecutor(1) as ex:                  # 查新版和查用量同時跑，不多等
+        note = ex.submit(update.notice)
+        data = fetch(fresh="--fresh" in a)
+    save_overview(data)
     print(table(data))
+    if note.result():
+        print(paint(ORANGE, "↑ " + note.result()), file=sys.stderr)
 
 
 if __name__ == "__main__":     # python -m ai_usage_bar.cli（背景更新用）

@@ -23,6 +23,7 @@ func fetchTool(_ t: Tool, manual: Bool = false) async -> (available: Bool, accou
 final class Store {
     var states: [Tool: ToolState] = Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0, ToolState()) })
     var now = Date()
+    var update: UpdateStatus = .idle
     private var timers: [Timer] = []
 
     init(autostart: Bool = true) {
@@ -36,6 +37,35 @@ final class Store {
         timers.append(Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.now = Date() }
         })
+        // 新版檢查：啟動時一次，之後每 6 小時看一次（實際一天最多連網一次，其餘讀快取）
+        Task { await checkUpdate() }
+        timers.append(Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.checkUpdate() }
+        })
+    }
+
+    /// manual = 使用者按「檢查更新」：當場重查，結果（已是最新／查不到）顯示幾秒
+    func checkUpdate(manual: Bool = false) async {
+        if update == .checking { return }
+        if !manual {
+            guard UpdateCheck.enabled else { return }
+            let v = await Self.background { UpdateCheck.available() }
+            if let v { update = .available(v) } else if case .available = update { update = .idle }
+            return
+        }
+        update = .checking
+        let r = await Self.background { UpdateCheck.checkNow() }
+        update = r
+        if r == .upToDate || r == .failed {
+            try? await Task.sleep(for: .seconds(6))
+            if update == r { update = .idle }
+        }
+    }
+
+    private static func background<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .utility).async { cont.resume(returning: work()) }
+        }
     }
 
     var visibleTools: [Tool] { Tool.allCases.filter { states[$0]?.available ?? true } }

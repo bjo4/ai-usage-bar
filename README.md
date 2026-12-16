@@ -27,6 +27,7 @@ see every account's 5-hour and weekly quota at a glance, and switch accounts (ke
 | `ai-usage statusline --install` | 在 Claude Code 底部狀態列顯示目前帳號與其他帳號用量 |
 | `ai-usage line` | 一行摘要，給 tmux／Starship／p10k 用（`--tmux`、`--ansi`） |
 | `ai-usage log` | 用量記錄：每個帳號這幾天的用量曲線（`--raw` 逐筆、`--csv` 匯出） |
+| `ai-usage version` | 目前版本，並檢查有沒有新版（見[更新](#更新)） |
 | `claude-as <帳號> [參數]` | 用指定帳號開 Claude Code，例如 `claude-as work -c` |
 | `claude-alt [參數]` | 換「目前帳號的下一個」開啟（額度用完：`/exit` → `claude-alt -c`） |
 | `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
@@ -90,6 +91,24 @@ git clone https://github.com/bjo4/ai-usage-bar.git ~/Projects/ai-usage-bar
 ~/Projects/ai-usage-bar/install.sh        # App 會從原始碼編譯（需要 Xcode Command Line Tools）
 ```
 
+### 更新
+
+有新版時會主動提示，不用自己去查：
+
+- **指令**：`ai-usage`、`ai-usage watch`、`claude-usage`、`codex-usage`、`agy-usage` 的表格最後會多一行「有新版」，並附上對應你安裝方式的升級指令。隨時可以執行 `ai-usage version` 手動檢查。
+- **選單列 App**：面板上方出現「有新版」，按「下載」開啟下載頁。齒輪選單的「檢查更新」可以手動查。
+
+| 安裝方式 | 升級 |
+|---|---|
+| 一行安裝 | 重新執行安裝指令 |
+| Homebrew | `brew upgrade ai-usage-bar`、`brew upgrade --cask ai-usage` |
+| uv／pipx | `uv tool upgrade ai-usage-bar`、`pipx upgrade ai-usage-bar` |
+| 原始碼 | `git pull`，App 再執行一次 `app/build.sh` |
+
+檢查方式是向 GitHub 查最新 Release 的版本號，一天最多一次，請求裡不帶任何帳號或用量資料。給程式讀的輸出（`--json`、`ai-usage line`、狀態列）不檢查也不顯示。
+
+不想自動檢查：在設定檔最上層加 `"update_check": false`（指令和 App 都會關掉），或設環境變數 `AI_USAGE_NO_UPDATE_CHECK=1`（只關指令）。關掉後仍可手動檢查。
+
 ### 解除安裝
 
 ```zsh
@@ -113,6 +132,7 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 - `default`：原生登入（`~/.claude`、`~/.codex`）在這套工具裡叫什麼名字
 - `order`：`*-alt` 輪替與列表順序
 - `weights`：方案額度倍數（例如 Max 5x = 5），讓 `*-auto` 能比較不同方案；沒寫 = 1
+- `update_check`：寫在最上層（和 `claude`、`codex` 同一層），設成 `false` 就不自動檢查新版；沒寫 = 會檢查
 
 ### 帳號改名
 

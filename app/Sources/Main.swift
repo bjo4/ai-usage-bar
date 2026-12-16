@@ -25,6 +25,8 @@ func dump() {
             print("  \(a.current ? "▶" : " ") \(a.name) \(a.plan ?? "") \(a.note ?? "") \(a.error ?? "") \(w.joined(separator: " "))")
         }
     }
+    print("== 版本 目前 \(UpdateCheck.current ?? "?")，最新 \(UpdateCheck.latest(force: false) ?? "?")，"
+          + (UpdateCheck.available().map { "有新版 \($0)" } ?? "沒有新版") + (UpdateCheck.enabled ? "" : "（自動檢查已關閉）"))
 }
 
 func savePNG(_ img: NSImage, _ path: String, bg: NSColor? = nil, scale: CGFloat = 2) {
@@ -45,6 +47,7 @@ func savePNG(_ img: NSImage, _ path: String, bg: NSColor? = nil, scale: CGFloat 
 @MainActor func render(_ dir: String) {
     let store = Store(autostart: false)
     for (t, r) in fetchAllSync() { store.apply(t, r) }
+    if UpdateCheck.enabled, let v = UpdateCheck.available() { store.update = .available(v) }
     for (name, scheme, bg) in [("light", ColorScheme.light, Color(white: 0.95)), ("dark", ColorScheme.dark, Color(white: 0.17))] {
         let r = ImageRenderer(content: Panel(store: store).background(bg).environment(\.colorScheme, scheme))
         r.scale = 2
