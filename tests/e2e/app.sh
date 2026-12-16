@@ -90,5 +90,38 @@ out="$("$BIN" --dump 2>&1)"
 chk "query lock held by a command: the app waits, then uses that command's result (23% and 88% left)" '[[ "$(took "$t" 2.0)" == True && "$out" == *"5h=23%/"*"7d=88%/"* && "$out" != *HTTP* ]]'
 wait
 chk "the cache file is still valid JSON with one entry" '[[ "$(j "$K" "sorted(d), d[\"work\"][\"r\"][\"h5\"][\"pct\"]")" == "(['"'"'work'"'"'], 77)" ]]'
+echo "== Antigravity: both programs write and read the account records"
+# ~/.gemini/agy-accounts/<name>.json is written by whichever program asked agy last, and read by both.
+tok() { printf 'x:%s' "$(printf '{"id_token_email":"%s"}' "$1" | base64 | tr -d '\n')"; }
+iso() { date -u -r $(( NOW + $1 * 3600 )) +%Y-%m-%dT%H:%M:%SZ; }
+asked() { grep -c '^usage$' "$FAKE_AGY_DIR/calls.log" 2>/dev/null || true; }      # how often `agy usage` ran
+REC="$HOME/.gemini/agy-accounts"
+mkdir -p "$HOME/.local/bin"; ln -sf "$FAKEBIN/agy" "$HOME/.local/bin/agy"          # where the app looks for agy
+echo '{"agy": {"order": ["personal", "work"], "weights": {}}}' > "$C"
+security add-generic-password -U -s agy-token-personal -a antigravity-unified -w "$(tok personal@example.com)"
+security add-generic-password -U -s agy-token-work -a antigravity-unified -w "$(tok work@example.com)"
+security add-generic-password -U -s gemini -a antigravity-unified -w "$(tok work@example.com)"      # signed in: work
+# The 5-hour window has not started, so agy prints no reset time for it.
+printf 'Gemini Models\tFive Hour Limit\t100%%\t\nGemini Models\tWeekly Limit\t70%%\t%s\n' "$(iso 20)" > "$FAKE_AGY_DIR/usage.txt"
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
+chk "the app asks agy about the signed-in account (work: 70% of the week left)" '[[ "$out" == *"▶ work"*"Gemini5h=100%/-"*"Gemini7d=70%/"* && "$(asked)" == 1 ]]'
+chk "the record the app writes has both fields in every window (no reset time = null)" '[[ "$(j "$REC/work.json" "sorted(sorted(w) for f in d[\"usage\"].values() for w in f.values()), d[\"usage\"][\"gemini\"][\"5h\"][\"resetsAt\"], d[\"name\"]")" == "([['"'left'"', '"'resetsAt'"'], ['"'left'"', '"'resetsAt'"']], None, '"'work'"')" ]]'
+out="$(agy-account usage --json 2>&1)"; rc=$?
+chk "the commands read the app's record…" '(( rc == 0 )) && [[ "$(echo "$out" | python3 -c "import json,sys; a=[x for x in json.load(sys.stdin)[\"accounts\"] if x[\"name\"]==\"work\"][0]; print(a[\"live\"], a[\"usage\"][\"gemini\"][\"7d\"][\"left\"], a[\"usage\"][\"gemini\"][\"5h\"])")" == "True 70.0 {'"'left'"': 100.0, '"'resetsAt'"': None}" ]]'
+chk "…and do not ask agy again within two minutes" '[[ "$(asked)" == 1 ]]'
+out="$(AI_USAGE_LANG=en ai-usage 2>&1)"
+chk "ai-usage shows it (30% of the week used), with no failed query" '[[ "$out" == *"work · Gemini"*"30%"* && "$out" != *"query failed"* ]]'
+out="$(ai-usage pick --tools agy 2>/dev/null)"
+chk "ai-usage pick scores it" '[[ "$out" == "agy work" ]]'
+# The app up to 1.5 left resetsAt out when there was no reset time. The commands may be newer than the app.
+echo "{\"name\": \"work\", \"email\": \"work@example.com\", \"at\": $(date +%s), \"usage\": {\"gemini\": {\"5h\": {\"left\": 100}, \"7d\": {\"left\": 60, \"resetsAt\": $((NOW + 72000))}}}}" > "$REC/work.json"
+out="$(AI_USAGE_LANG=en ai-usage 2>&1)"; rc=$?
+chk "a record written by an older app (no resetsAt field) is read as well" '(( rc == 0 )) && [[ "$out" == *"work · Gemini"*"40%"* && "$out" != *"query failed"* && "$(asked)" == 1 ]]'
+agy-account usage --fresh >/dev/null 2>&1
+chk "--fresh asks agy and the commands write the record" '[[ "$(asked)" == 2 && "$(j "$REC/work.json" "d[\"usage\"][\"gemini\"][\"7d\"][\"left\"], d[\"usage\"][\"gemini\"][\"5h\"]")" == "(70.0, {'"'left'"': 100.0, '"'resetsAt'"': None})" ]]'
+agy-account switch personal >/dev/null 2>&1
+printf 'Gemini Models\tFive Hour Limit\t40%%\t%s\nGemini Models\tWeekly Limit\t90%%\t%s\n' "$(iso 2)" "$(iso 100)" > "$FAKE_AGY_DIR/usage.txt"
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
+chk "after switching, the app shows personal live and work from the record the commands wrote" '[[ "$out" == *"▶ personal"*"Gemini5h=40%/"*"Gemini7d=90%/"* && "$out" == *"work  recorded "*"Gemini5h=100%/-"*"Gemini7d=70%/"* ]]'
 chk "no temporary files left behind" '[[ -z "$(find "$HOME" -name "*.tmp")" ]]'
 finish

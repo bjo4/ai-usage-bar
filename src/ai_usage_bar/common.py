@@ -11,7 +11,7 @@
 - weights：方案額度倍數，給 *-auto 比較不同方案用（沒列到的 = 1）
 最上層另外可以有 "lang"（"zh" / "en"）、"update_check"、"auto"（ai-auto 用）。
 """
-import fcntl, json, os, re, subprocess, sys, time, unicodedata
+import fcntl, json, os, re, subprocess, sys, threading, time, unicodedata
 
 IS_MAC = sys.platform == "darwin"
 HOME = os.path.expanduser("~")
@@ -290,10 +290,17 @@ class _log_lock:
 
 def write_json(path, data, **kw):
     """先寫暫存檔再換上去：不拿鎖的讀取端（狀態列、選單列 App）不會讀到寫一半的檔案。"""
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, ensure_ascii=False, **kw)
-    os.replace(tmp, path)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"      # 每個寫入者自己的暫存檔，同時寫也不會互踩
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f, ensure_ascii=False, **kw)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def load_config_file():

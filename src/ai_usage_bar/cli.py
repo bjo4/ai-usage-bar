@@ -163,6 +163,7 @@ def cell(w, span, now):
 
 # ---- 取資料 --------------------------------------------------------------------
 def report(tool, fresh, claude_ttl=None):
+    """一個工具的查詢結果。出錯時回傳 {"failed": 原因}：其他工具照常顯示，而且看得到是什麼錯。"""
     try:
         if tool == "claude":
             from . import claude
@@ -172,8 +173,8 @@ def report(tool, fresh, claude_ttl=None):
             return codex.report()
         from . import agy
         return agy.report(fresh)
-    except Exception:
-        return None
+    except Exception as e:
+        return {"failed": f"{type(e).__name__}: {e}"[:160]}
 
 
 def available(tool):
@@ -194,8 +195,10 @@ def fetch(fresh=False, only=None, claude_ttl=None):
     out = {}
     for t in tools:
         d = raw.get(t)
-        if not d:
-            out[t] = {"accounts": [], "error": tr("查詢失敗", "query failed")}
+        if not d or d.get("failed"):
+            why = (d or {}).get("failed")
+            out[t] = {"accounts": [], "error": tr(f"查詢失敗（{why}）", f"query failed ({why})") if why
+                      else tr("查詢失敗", "query failed")}
             continue
         accts = []
         for a in d.get("accounts", []):

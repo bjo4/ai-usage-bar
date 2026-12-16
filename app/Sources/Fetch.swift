@@ -417,7 +417,8 @@ enum AgyFetch {
             let fam = families[famName] ?? famName
             let win = parts[1].contains("Weekly") ? "7d" : parts[1].contains("Five Hour") ? "5h" : parts[1]
             guard let left = Double(parts[2].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")) else { continue }
-            var w: [String: Any] = ["left": left]
+            // 兩個欄位一定都寫（沒有重置時間 = null）：這份記錄 agy-account 也會讀
+            var w: [String: Any] = ["left": left, "resetsAt": NSNull()]
             if parts.count > 3, let e = epoch(parts[3].trimmingCharacters(in: .whitespaces)) { w["resetsAt"] = Int(e) }
             out[fam, default: [:]][win] = w
         }

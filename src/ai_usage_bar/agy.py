@@ -272,11 +272,33 @@ def parse_usage(text):
             continue
         fam = next((k for k, v in FAMILIES.items() if v == parts[0].strip()), parts[0].strip())
         win = "7d" if "Weekly" in parts[1] else "5h" if "Five Hour" in parts[1] else parts[1]
-        left = float(parts[2].strip().rstrip("%"))
+        try:
+            left = float(parts[2].strip().rstrip("%"))
+        except ValueError:
+            continue                                   # 不是數字的一行（格式變了）：略過，不要整個失敗
         reset = None
         if len(parts) > 3 and parts[3].strip():
-            reset = int(datetime.fromisoformat(parts[3].strip().replace("Z", "+00:00")).timestamp())
+            try:
+                reset = int(datetime.fromisoformat(parts[3].strip().replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                pass                                   # 看不懂的時間：當成沒有重置時間
         out.setdefault(fam, {})[win] = {"left": left, "resetsAt": reset}
+    return out
+
+
+def clean_usage(usage):
+    """記錄檔裡的用量整理成固定形狀：{組: {窗口: {"left": 數字, "resetsAt": 秒數或 None}}}。
+    這個檔案選單列 App 也會寫（1.5 以前的 App 在沒有重置時間時不寫 resetsAt），所以讀的時候不假設欄位都在；
+    形狀不對的窗口丟掉。"""
+    def number(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    out = {}
+    for fam, wins in usage.items() if isinstance(usage, dict) else ():
+        for k, w in wins.items() if isinstance(wins, dict) else ():
+            left = number(w.get("left")) if isinstance(w, dict) else None
+            if left is not None:
+                out.setdefault(fam, {})[k] = {"left": float(left), "resetsAt": number(w.get("resetsAt"))}
     return out
 
 
@@ -305,11 +327,17 @@ def record(name=None, email=None):
 
 
 def _recorded(name):
+    """帳號的最後一次記錄（選單列 App 或這裡寫的），整理成固定形狀；沒有或讀不懂 → None。"""
     try:
         d = json.load(open(f"{CACHE_DIR}/{name}.json"))
-        return d if isinstance(d, dict) and isinstance(d.get("usage"), dict) else None
     except (OSError, ValueError):
         return None
+    if not isinstance(d, dict) or not isinstance(d.get("usage"), dict):
+        return None
+    at = d.get("at")
+    d["at"] = at if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+    d["usage"] = clean_usage(d["usage"])
+    return d
 
 
 def usage_rows(ttl=LIVE):

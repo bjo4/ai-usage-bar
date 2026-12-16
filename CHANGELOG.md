@@ -20,6 +20,7 @@ What changed in each release, newest first. Dates are YYYY-MM-DD. How to upgrade
 - **Faster.** Claude and Codex accounts are queried at the same time, and the Antigravity result is reused for 2 minutes instead of running `agy usage` (about 2 s) every time. With one Antigravity account, `ai-usage` and `ai-usage pick` take about 0.4 s when run again within two minutes (about 2.7 s before).
 - Claude usage cache: the lock is no longer held while a query is on the network, so the status line, the app and the commands do not wait for each other's queries. Two programs that need the same account at the same moment still send one query, not two.
 - Cache files shared by the app and the commands are replaced in one step, so a reader never sees a half-written file.
+- When the query for one tool fails, the table says why (it only said "query failed"), and the other tools are still shown.
 
 ### Fixed
 - **Security:** the commands passed the Claude and Codex tokens to `curl` as command-line arguments, where other processes of the same user could read them (for example with `ps`) while the request ran. They are now sent over stdin, as the app already did.

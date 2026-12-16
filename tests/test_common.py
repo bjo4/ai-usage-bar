@@ -194,3 +194,24 @@ def test_usage_log_skips_broken_lines():
 def test_width_and_pad():
     assert common.width("abc") == 3 and common.width("帳號") == 4
     assert common.pad("帳號", 6) == "帳號  " and common.pad("abcdef", 3) == "abcdef"
+
+
+def test_write_json_from_many_threads_at_once(tmp_path):
+    """Every writer uses its own temporary file, so writing the same file at the same moment cannot fail
+    or leave a half-written file behind (accounts are queried in parallel since 1.6)."""
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    path = str(tmp_path / "shared.json")
+    with ThreadPoolExecutor(16) as ex:
+        list(ex.map(lambda i: common.write_json(path, {"writer": i, "pad": "x" * 20000}), range(200)))
+    assert json.load(open(path))["writer"] in range(200)
+    assert [p.name for p in tmp_path.iterdir()] == ["shared.json"]
+
+
+def test_write_json_that_fails_leaves_nothing_behind(tmp_path):
+    path = str(tmp_path / "shared.json")
+    common.write_json(path, {"ok": 1})
+    with pytest.raises(TypeError):
+        common.write_json(path, {"bad": object()})
+    assert [p.name for p in tmp_path.iterdir()] == ["shared.json"]
+    assert open(path).read() == '{"ok": 1}'
