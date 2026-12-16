@@ -22,8 +22,8 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
 import fcntl, json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
-from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, score,
-                     width, window_left)
+from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, renamed,
+                     score, width, window_left)
 
 HOME_DIR = os.path.expanduser("~")
 OVERVIEW = f"{CACHE_DIR}/overview.json"
@@ -405,6 +405,8 @@ def statusline(argv):
     # 免得把別的帳號的數字記到這個帳號頭上。
     name = os.environ.get("AI_USAGE_ACCOUNT")
     sure = bool(name)
+    if sure:
+        name = renamed("claude", name)                 # 開著的時候帳號被 claude-rename 改了名
     if not name:
         try:
             name = open(CLAUDE_STATE).read().strip() or cfg["default"]

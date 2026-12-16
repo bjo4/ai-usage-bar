@@ -3,6 +3,7 @@
 用法：claude-usage [--json | --pick | --list | --default] [--fresh] [帳號名 ...]
       claude-usage --add <名稱>      從 stdin 讀 token 存起來（claude-add 用）
       claude-usage --token <名稱>    印出帳號的 token（claude-as 用）
+      claude-usage --rename <舊名> <新名>   帳號改名（claude-rename 用）：token、設定檔、快取、用量記錄一起改
 - 原生登入（設定檔 claude.default，預設 personal）：macOS 讀 Keychain「Claude Code-credentials」，
   Linux / WSL 讀 ~/.claude/.credentials.json；查 /api/oauth/usage（不耗額度，但容易被限流）
 - 其他帳號：claude-token-<名稱>（claude setup-token 產生；macOS 存 Keychain，Linux 存
@@ -14,8 +15,9 @@
 import fcntl, json, os, subprocess, sys, time
 from datetime import datetime
 
-from .common import (CACHE_DIR, CLAUDE_DIR, bar, claude_native_token, config, log_usage, ordered, pad,
-                     print_pick, score, secret_get, secret_list, secret_set, window_left)
+from .common import (CACHE_DIR, CLAUDE_DIR, bar, check_name, claude_native_token, config, load_config_file,
+                     log_usage, note_rename, ordered, pad, print_pick, rename_shared, score, secret_delete,
+                     secret_get, secret_list, secret_set, window_left)
 
 PROBE_MODEL = "claude-haiku-5-5"
 STATE = f"{CLAUDE_DIR}/.current-account"
@@ -127,11 +129,47 @@ def discover():
 
 
 def add_token(name):
+    check_name(name)
     token = sys.stdin.readline().strip()
     if not token.startswith("sk-ant-") or any(c.isspace() or c in '"\\' for c in token):
         sys.exit("格式不對（應為 sk-ant-oat…），未儲存")
     secret_set(f"claude-token-{name}", token)
+    note_rename("claude", name, None)      # 這個名字以前若是別的帳號的舊名，對照作廢
     print(f"已存成 claude-token-{name}", file=sys.stderr)
+
+
+def rename(old, new):
+    """帳號改名。原生登入只是換設定檔裡的名稱；其他帳號連 token 一起搬。"""
+    names = discover()
+    if old not in names:
+        sys.exit(f"沒有帳號 {old}；現有：{'、'.join(names)}")
+    check_name(new)
+    if new == old:
+        sys.exit("新舊名稱一樣")
+    if new in names or secret_get(f"claude-token-{new}"):
+        sys.exit(f"已經有帳號 {new}")
+    load_config_file()
+    if old != DEFAULT:
+        token = secret_get(f"claude-token-{old}") or sys.exit(f"讀不到 claude-token-{old}")
+        secret_set(f"claude-token-{new}", token)          # 先寫新的、確認寫成功，才刪舊的
+        if not secret_delete(f"claude-token-{old}"):
+            sys.exit(f"新名稱已存好，但刪不掉舊的 claude-token-{old}（兩個名稱現在都能用）")
+    notes = rename_shared("claude", old, new)
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with open(CACHE + ".lock", "w") as lk:                # 快取：舊名稱的資料搬到新名稱
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            cache = json.load(open(CACHE))
+        except (OSError, ValueError):
+            cache = {}
+        if old in cache:
+            cache[new] = cache.pop(old)
+            json.dump(cache, open(CACHE, "w"))
+    if current_name() == old:
+        with open(STATE, "w") as f:
+            f.write(new + "\n")
+    note_rename("claude", old, new)
+    print(f"Claude 帳號：{old} → {new}" + (f"（一併更新：{'、'.join(notes)}）" if notes else ""), file=sys.stderr)
 
 
 def collect(names, current, ttl):
@@ -160,6 +198,11 @@ def main():
     flags = {a for a in args if a.startswith("--")}
     if "--default" in flags:
         return print(DEFAULT)
+    if "--rename" in flags:
+        pos = [a for a in args if not a.startswith("--")]
+        if len(pos) != 2:
+            sys.exit("用法：claude-rename <舊名> <新名>")
+        return rename(*pos)
     if flags & {"--add", "--token"}:
         name = next((a for a in args if not a.startswith("--")), None) or sys.exit("缺少帳號名稱")
         if "--add" in flags:

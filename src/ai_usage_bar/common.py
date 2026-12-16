@@ -43,6 +43,14 @@ def ordered(names, order):
     return [n for n in order if n in names] + [n for n in names if n not in order]
 
 
+def check_name(name):
+    """帳號名稱會變成 Keychain 項目名、檔名、目錄名：只收字母、數字、. _ -，不能以 . 或 - 開頭。
+    macOS 只收英數（security dump-keychain 列不出非 ASCII 的項目名，存了也找不到）。"""
+    if not re.fullmatch(r"\w[\w.-]{0,63}", name or "", re.ASCII if IS_MAC else 0):
+        sys.exit(f"帳號名稱不合法：{name!r}（可用{'英文' if IS_MAC else ''}字母、數字、. _ -，開頭不能是 . 或 -，最長 64 字）")
+    return name
+
+
 # ---- 帳號 token：macOS 用 Keychain，Linux / WSL 用權限 600 的檔案 -----------------------
 # （和 Claude Code 自己在 Linux 上存登入的方式相同；沒有桌面的伺服器也能用）
 def _security(*args, input=None):
@@ -82,6 +90,16 @@ def secret_set(service, value, account=None):
     with os.fdopen(fd, "w") as f:
         f.write(value + "\n")
     os.replace(tmp, path)
+
+
+def secret_delete(service):
+    if IS_MAC:
+        return _security("delete-generic-password", "-s", service).returncode == 0
+    try:
+        os.remove(_token_path(service))
+        return True
+    except OSError:
+        return False
 
 
 def secret_list(prefix):
@@ -179,6 +197,171 @@ def read_log(since=0):
                     out.append(r)
     out.sort(key=lambda r: r["t"])
     return out
+
+
+# ---- 帳號改名：設定檔、用量記錄、改名對照 ---------------------------------------------
+# 各工具自己搬登入資料（token、目錄）和快取，這裡處理三個工具都一樣的部分。
+RENAMED = f"{LOG_DIR}/renamed.json"      # {"claude": {舊名: 新名}}
+
+
+class _log_lock:
+    """用量記錄的鎖（log_usage、選單列 App 用同一把）。"""
+    def __enter__(self):
+        os.makedirs(LOG_DIR, exist_ok=True)
+        self.f = open(f"{LOG_DIR}/.lock", "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
+def _write_json(path, data, **kw):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, ensure_ascii=False, **kw)
+    os.replace(tmp, path)
+
+
+def load_config_file():
+    """整份設定檔（沒有檔案 = {}）。壞掉就停下來，不要在看不懂的檔案上改名。
+    改名會先呼叫一次確認讀得懂，才去動登入資料。"""
+    try:
+        full = json.load(open(CONFIG))
+    except OSError:
+        return {}
+    except ValueError:
+        full = None
+    if not isinstance(full, dict):
+        sys.exit(f"{CONFIG} 不是合法的設定檔（JSON 格式有誤），什麼都沒改；修好後再執行一次")
+    return full
+
+
+def rename_in_config(tool, old, new):
+    """設定檔裡的 default / order / weights 換成新名稱；回傳有沒有改。"""
+    full = load_config_file()
+    c = full.get(tool) if isinstance(full.get(tool), dict) else {}
+    before = json.dumps(c, sort_keys=True)
+    if tool != "agy" and c.get("default", "personal") == old:
+        c["default"] = new
+    if isinstance(c.get("order"), list):
+        c["order"] = [new if n == old else n for n in c["order"]]
+    if isinstance(c.get("weights"), dict) and old in c["weights"]:
+        c["weights"] = {(new if k == old else k): v for k, v in c["weights"].items()}
+    if json.dumps(c, sort_keys=True) == before:
+        return False
+    full[tool] = c
+    text = json.dumps(full, indent=2, ensure_ascii=False)
+    # 維持手寫的樣子：只有純量的陣列和物件（order、weights）收回一行。
+    # JSON 字串裡不會有真正的換行，所以這兩個樣式不會比對到字串內容。
+    def one_line(gap):
+        return lambda m: m.group(1) + gap + re.sub(r"\s*\n\s*", " ", m.group(2)) + gap + m.group(3)
+    text = re.sub(r"(\[)\n\s*([^\[\]{}]*?)\n\s*(\])", one_line(""), text)
+    text = re.sub(r"(\{)\n\s*([^\[\]{}]*?)\n\s*(\})", one_line(" "), text)
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text + "\n")
+    os.replace(tmp, CONFIG)
+    return True
+
+
+def rename_in_log(tool, old, new):
+    """用量記錄裡這個帳號的舊資料改掛到新名稱（曲線才會接起來）；回傳改了幾筆。"""
+    changed = 0
+    with _log_lock():
+        try:
+            files = sorted(f for f in os.listdir(LOG_DIR) if f.startswith("usage-") and f.endswith(".jsonl"))
+        except OSError:
+            files = []
+        for fn in files:
+            path, out, n = f"{LOG_DIR}/{fn}", [], 0
+            with open(path) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        r = None
+                    if isinstance(r, dict) and r.get("tool") == tool and r.get("account") == old:
+                        r["account"] = new
+                        line = json.dumps(r, ensure_ascii=False) + "\n"
+                        n += 1
+                    out.append(line)
+            if n:
+                tmp = path + ".tmp"
+                with open(tmp, "w") as f:
+                    f.writelines(out)
+                os.replace(tmp, path)
+                changed += n
+        try:
+            last = json.load(open(f"{LOG_DIR}/last.json"))
+        except (OSError, ValueError):
+            last = {}
+        moved = {}
+        for k in list(last):
+            parts = k.split("/")
+            if parts[0] == tool and len(parts) > 1 and parts[1] == old:
+                parts[1] = new
+                moved["/".join(parts)] = last.pop(k)
+        if moved:
+            last.update(moved)
+            _write_json(f"{LOG_DIR}/last.json", last)
+    return changed
+
+
+def note_rename(tool, old, new):
+    """記下舊名 → 新名。改名前就開著的 Claude Code，環境變數 AI_USAGE_ACCOUNT 還是舊名，
+    statusline 靠這份對照把用量記到新名稱下。new 為 None = 只清掉 old 的對照（有新帳號用了這個名字）。"""
+    with _log_lock():
+        try:
+            m = json.load(open(RENAMED))
+        except (OSError, ValueError):
+            m = {}
+        t = m.get(tool) if isinstance(m.get(tool), dict) else {}
+        had = dict(t)
+        if new is not None:
+            t[old] = new
+            t.pop(new, None)          # 新名稱現在是真的帳號，不再是誰的舊名
+        else:
+            t.pop(old, None)
+        if t != had:
+            m[tool] = t
+            _write_json(RENAMED, m)
+
+
+def renamed(tool, name):
+    """帳號現在的名稱（沒改過名就是原本的）。"""
+    try:
+        m = json.load(open(RENAMED)).get(tool) or {}
+    except (OSError, ValueError, AttributeError):
+        return name
+    for _ in range(len(m)):
+        if name not in m:
+            break
+        name = m[name]
+    return name
+
+
+def drop_overview():
+    """ai-usage line 的快取裡還是舊名稱，刪掉讓它重查。"""
+    try:
+        os.remove(f"{CACHE_DIR}/overview.json")
+    except OSError:
+        pass
+
+
+def rename_shared(tool, old, new):
+    """設定檔 + 用量記錄 + 總覽快取；回傳給使用者看的說明。"""
+    notes = []
+    if rename_in_config(tool, old, new):
+        notes.append("設定檔")
+    try:
+        n = rename_in_log(tool, old, new)
+        if n:
+            notes.append(f"用量記錄 {n} 筆")
+    except OSError as e:          # 記錄只是輔助資料，改不了不擋改名
+        print(f"用量記錄沒改到（{e}），舊資料仍掛在 {old} 名下", file=sys.stderr)
+    drop_overview()
+    return notes
 
 
 # ---- 評分 / 輸出 -----------------------------------------------------------------

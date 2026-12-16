@@ -5,6 +5,7 @@
   agy-account save <名稱>        把目前登入另存成 <名稱>（Keychain: agy-token-<名稱>）
   agy-account switch <名稱>      先存回目前帳號的最新 token，再換成 <名稱>（有 agy 在跑就拒絕）
   agy-account clear              存回目前帳號後清空登入（給 agy login 新帳號用）
+  agy-account rename <舊名> <新名>   帳號改名：Keychain、用量快取、設定檔、用量記錄一起改
   agy-account record             以 `agy usage` 記下目前帳號的用量（快取）
   agy-account usage [--json | --pick [gemini|claude]]
                                  目前帳號即時查；其他帳號用最後一次快取（已過重置時間的窗口視為全滿）
@@ -15,7 +16,8 @@ token 內容從不輸出；寫 Keychain 透過 `security -i` 的 stdin，不放�
 import base64, json, os, re, subprocess, sys, time
 from datetime import datetime
 
-from .common import IS_MAC, config, log_usage, ordered, print_pick, score as score_of
+from .common import (IS_MAC, check_name, config, load_config_file, log_usage, ordered, print_pick, rename_shared,
+                     score as score_of)
 
 # 新版 agy 存在 gemini/antigravity-unified，舊版登入在 gemini/antigravity；先讀新的。
 SLOTS = ("antigravity-unified", "antigravity")
@@ -120,6 +122,31 @@ def save_current(quiet=False):
     return n, e
 
 
+def rename(old, new):
+    names = list(saved())
+    if old not in names:
+        sys.exit(f"沒有帳號 {old}；已存：{'、'.join(names) or '無'}")
+    check_name(new)
+    if new == old:
+        sys.exit("新舊名稱一樣")
+    if new in names:
+        sys.exit(f"已經有帳號 {new}")
+    load_config_file()
+    v = read(PREFIX + old) or sys.exit(f"讀不到 {PREFIX}{old}")
+    save_copy(new, copy_slot(old), v)                     # 先寫新的、確認寫成功，才刪舊的
+    if sec("delete-generic-password", "-s", PREFIX + old).returncode != 0:
+        sys.exit(f"新名稱已存好，但刪不掉舊的 {PREFIX}{old}（兩個名稱現在都能用）")
+    try:                                                  # 最後一次記下的用量跟著搬
+        d = json.load(open(f"{CACHE_DIR}/{old}.json"))
+        d["name"] = new
+        json.dump(d, open(f"{CACHE_DIR}/{new}.json", "w"))
+        os.remove(f"{CACHE_DIR}/{old}.json")
+    except (OSError, ValueError):
+        pass
+    notes = rename_shared("agy", old, new)
+    print(f"Antigravity 帳號：{old} → {new}" + (f"（一併更新：{'、'.join(notes)}）" if notes else ""), file=sys.stderr)
+
+
 def parse_usage(text):
     out = {}
     for line in text.splitlines():
@@ -208,10 +235,15 @@ def main():
         cur, _ = current()
         for n, e in saved().items():
             print(f"{'▶' if n == cur else ' '} {n:<18}{e or '?'}")
+    elif cmd == "rename":
+        if len(a) != 3:
+            sys.exit("用法：agy-rename <舊名> <新名>")
+        rename(a[1], a[2])
     elif cmd == "save" and len(a) == 2:
         acct, v = read_slot()
         if not v:
             sys.exit("目前沒有登入")
+        check_name(a[1])
         save_copy(a[1], acct, v)
         print(f"已把 {email_of(v)} 存成 {a[1]}")
     elif cmd in ("switch", "clear"):

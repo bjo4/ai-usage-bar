@@ -1,6 +1,7 @@
 """列出每個 Codex 帳號的 5 小時 / 7 天使用量，或挑出最佳帳號。
 
 用法：codex-usage [--json | --pick | --list | --default] [帳號名 ...]
+      codex-usage --rename <舊名> <新名>   帳號改名（codex-rename 用）：目錄、設定檔、用量記錄一起改
 - 原生登入（設定檔 codex.default，預設 personal）：~/.codex
 - 其他帳號：~/.codex-accounts/<名稱>/auth.json（由 codex-as <名稱> login 產生）
 查 chatgpt.com/backend-api/wham/usage（Codex /status 用的同一支），不耗額度。
@@ -9,7 +10,8 @@
 import base64, json, os, subprocess, sys, time
 from datetime import datetime
 
-from .common import HOME, bar, config, log_usage, ordered, pad, print_pick, score, window_left
+from .common import (HOME, bar, check_name, config, load_config_file, log_usage, ordered, pad, print_pick,
+                     rename_shared, score, window_left)
 
 ACCOUNTS_DIR = f"{HOME}/.codex-accounts"
 STATE = f"{ACCOUNTS_DIR}/.current"
@@ -64,6 +66,56 @@ def query(name):
     return res
 
 
+def using(home):
+    """CODEX_HOME 指向這個目錄的行程 PID。Linux 讀 /proc；macOS 用 ps -E
+    （系統內建程式的環境變數看不到，但 codex 不是內建程式，看得到）。"""
+    needle = f"CODEX_HOME={home}"
+    me, pids = str(os.getpid()), []
+    if os.path.isdir("/proc/self"):
+        for p in os.listdir("/proc"):
+            if not p.isdigit() or p == me:
+                continue
+            try:
+                env = open(f"/proc/{p}/environ", "rb").read().split(b"\0")
+            except OSError:
+                continue
+            if needle.encode() in env:
+                pids.append(p)
+        return pids
+    r = subprocess.run(["ps", "-axEww", "-o", "pid=,command="], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        if f"{needle} " in line + " " and line.split()[0] != me:
+            pids.append(line.split()[0])
+    return pids
+
+
+def rename(old, new):
+    """帳號改名。原生登入（~/.codex）只是換設定檔裡的名稱；其他帳號連目錄一起改。"""
+    names = discover()
+    if old not in names:
+        sys.exit(f"沒有帳號 {old}；現有：{'、'.join(names)}")
+    check_name(new)
+    if new == old:
+        sys.exit("新舊名稱一樣")
+    if new in names or os.path.lexists(f"{ACCOUNTS_DIR}/{new}"):
+        sys.exit(f"已經有帳號 {new}")
+    load_config_file()
+    if old != DEFAULT:
+        src = f"{ACCOUNTS_DIR}/{old}"
+        pids = using(src)
+        if pids:      # 正在跑的 codex 還指著舊目錄，改了它會找不到登入、把對話寫到別處
+            sys.exit(f"有 codex 正在用 {old}（PID {'、'.join(pids)}），先關掉再改名")
+        os.rename(src, f"{ACCOUNTS_DIR}/{new}")
+    notes = rename_shared("codex", old, new)
+    try:
+        if open(STATE).read().strip() == old:
+            with open(STATE, "w") as f:
+                f.write(new + "\n")
+    except OSError:
+        pass
+    print(f"Codex 帳號：{old} → {new}" + (f"（一併更新：{'、'.join(notes)}）" if notes else ""), file=sys.stderr)
+
+
 def rows_for(names):
     try:
         current = open(STATE).read().strip()
@@ -87,6 +139,11 @@ def main():
     flags = {a for a in args if a.startswith("--")}
     if "--default" in flags:
         return print(DEFAULT)
+    if "--rename" in flags:
+        pos = [a for a in args if not a.startswith("--")]
+        if len(pos) != 2:
+            sys.exit("用法：codex-rename <舊名> <新名>")
+        return rename(*pos)
     names = [a for a in args if not a.startswith("--")] or discover()
     if "--list" in flags:
         return print("\n".join(names))

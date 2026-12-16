@@ -32,8 +32,9 @@ see every account's 5-hour and weekly quota at a glance, and switch accounts (ke
 | `claude-auto [參數]` | 依剩餘額度與重置時間自動挑帳號 |
 | `claude-usage` | 列出各帳號用量（`--json`、`--pick`、`--fresh`） |
 | `claude-add <名稱>` | 新增帳號（貼上 `claude setup-token` 產生的 token） |
-| `codex-as / codex-alt / codex-auto / codex-usage` | Codex 版本；新增帳號：`codex-as <名稱> login` |
-| `agy-as / agy-alt / agy-auto / agy-usage / agy-add` | Antigravity CLI 版本 |
+| `claude-rename <舊名> <新名>` | 帳號改名（登入資料、設定檔、用量記錄一起改，見[帳號改名](#帳號改名)） |
+| `codex-as / codex-alt / codex-auto / codex-usage / codex-rename` | Codex 版本；新增帳號：`codex-as <名稱> login` |
+| `agy-as / agy-alt / agy-auto / agy-usage / agy-add / agy-rename` | Antigravity CLI 版本 |
 
 ## 安裝
 
@@ -112,6 +113,23 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 - `default`：原生登入（`~/.claude`、`~/.codex`）在這套工具裡叫什麼名字
 - `order`：`*-alt` 輪替與列表順序
 - `weights`：方案額度倍數（例如 Max 5x = 5），讓 `*-auto` 能比較不同方案；沒寫 = 1
+
+### 帳號改名
+
+```zsh
+claude-rename work team      # codex-rename、agy-rename 用法相同
+```
+
+帳號名稱不只寫在設定檔，所以改名請用指令，不要直接改設定檔。指令會把這些一起換成新名稱：
+
+- 登入資料：Keychain 項目或 token 檔（Claude、Antigravity）、`~/.codex-accounts/` 下的目錄（Codex）
+- 設定檔裡的 `default`／`order`／`weights`
+- 用量快取與用量記錄（`ai-usage log` 的曲線會接起來，不會變成兩個帳號）
+
+原生登入也能改名（只是換設定檔的 `default`）。名稱可用英文字母、數字與 `. _ -`。
+
+- 已經開著的 Claude Code 不受影響，狀態列會自動改用新名稱。
+- Codex 帳號還有 codex 在執行時會拒絕改名（它還指著舊目錄），先關掉再改。
 
 ## 終端機
 

@@ -6,6 +6,7 @@
 #   <工具>-alt [參數]         換「目前帳號的下一個」開啟（額度用完時 /exit 後 claude-alt -c 接續對話）
 #   <工具>-auto [參數]        依剩餘額度與重置時間自動挑帳號
 #   <工具>-usage              列出各帳號用量
+#   <工具>-rename <舊名> <新名>  帳號改名（登入資料、設定檔、用量記錄一起改）
 #   ai-usage [watch]          所有帳號一起看（watch = 持續更新）
 # 工具：claude、codex（Antigravity 的多帳號切換目前只支援 macOS + zsh）
 
@@ -58,6 +59,7 @@ claude-add() {   # 新增帳號：執行 claude setup-token 後把 token 貼上
   read -rsp "貼上 $1 的 token（sk-ant-oat…，不會顯示）：" token || return 1; echo >&2
   printf '%s\n' "$token" | command claude-usage --add "$1"
 }
+claude-rename() { command claude-usage --rename "$@"; }
 claude-alt() {
   local -a accts; mapfile -t accts < <(_claude_accounts)
   local cur; cur="$(cat "$CLAUDE_ACCOUNT_STATE" 2>/dev/null)"
@@ -113,6 +115,7 @@ codex-as() {
        CODEX_HOME="$dir" command codex --no-daemon "$@" ;;
   esac
 }
+codex-rename() { command codex-usage --rename "$@"; }   # 該帳號有 codex 在跑時會拒絕
 codex-alt() {
   local -a accts; mapfile -t accts < <(_codex_accounts)
   local cur; cur="$(cat "$CODEX_ACCOUNT_STATE" 2>/dev/null)"
@@ -129,5 +132,5 @@ codex-auto() {
 # ---- Tab 補全 ----------------------------------------------------------------
 _claude_as_complete() { (( COMP_CWORD == 1 )) && mapfile -t COMPREPLY < <(compgen -W "$(_claude_accounts)" -- "${COMP_WORDS[1]}"); }
 _codex_as_complete() { (( COMP_CWORD == 1 )) && mapfile -t COMPREPLY < <(compgen -W "$(_codex_accounts)" -- "${COMP_WORDS[1]}"); }
-complete -F _claude_as_complete claude-as
-complete -F _codex_as_complete codex-as
+complete -F _claude_as_complete claude-as claude-rename
+complete -F _codex_as_complete codex-as codex-rename
