@@ -38,6 +38,11 @@ COMMANDS = [
     (["agy-account", "switch"], "", True), (["agy-account", "switch", "nope"], "", True),
     (["agy-account", "rename", "a", "b"], "", True), (["agy-account", "save"], "", True),
     (["agy-account", "bogus"], "", True),
+    (["ai-usage", "tokens"], "", True), (["ai-usage", "tokens", "--daily", "--all"], "", True),
+    (["ai-usage", "tokens", "--account", "nobody"], "", True), (["ai-usage", "tokens", "--json"], "", False),
+    (["ai-usage", "tokens", "--csv"], "", False), (["ai-usage", "tokens", "--days", "0"], "", True),
+    (["ai-usage", "tokens", "--tool", "agy"], "", True), (["ai-usage", "tokens", "--days"], "", True),
+    (["ai-usage", "tokens", "--bogus"], "", True),
 ]
 
 
@@ -64,6 +69,15 @@ def sandbox(fake_curl):
     json.dump({"claude": {"default": "personal", "weights": {"personal": 5}}, "auto": {"tools": ["claude", "codex", "x"]}},
               open(f"{HOME}/.config/ai-usage/config.json", "w"))
     (fake_curl / "latest").write_text("v99.0.0")
+    # session files for `ai-usage tokens`: an account without a name, a model without a price and a fast request,
+    # so every note under the table is printed
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(NOW))
+    os.makedirs(f"{HOME}/.claude/projects/-p")
+    with open(f"{HOME}/.claude/projects/-p/s1.jsonl", "w") as f:
+        f.write(json.dumps({"type": "session-owner", "accountUuid": "aaaaaaaa-1", "organizationUuid": "bbbbbbbb-1"}) + "\n")
+        for i, (model, speed) in enumerate((("claude-opus-5-5", "fast"), ("some-new-model", "standard"))):
+            f.write(json.dumps({"type": "assistant", "timestamp": stamp, "message": {"id": f"m{i}", "model": model, "usage": {
+                "input_tokens": 1200, "output_tokens": 3400000, "cache_read_input_tokens": 5600, "speed": speed}}}) + "\n")
     env = dict(os.environ, PATH=FAKEBIN + os.pathsep + os.environ["PATH"], FAKE_CURL_DIR=str(fake_curl),
                FAKE_AGY_DIR=str(fake_curl), NO_COLOR="1", AI_USAGE_ACCOUNT="personal")
     env.pop("AI_USAGE_NO_UPDATE_CHECK", None)

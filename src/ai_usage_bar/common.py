@@ -188,8 +188,10 @@ def secret_list(prefix):
     return sorted(set(found))
 
 
-def claude_native_token():
-    """Claude Code 原生登入的 access token：macOS 在 Keychain，Linux / WSL 在 ~/.claude/.credentials.json。"""
+def claude_native_login():
+    """Claude Code 原生登入 → (access token, 到期時間 epoch 秒)。沒有登入 = (None, None)；沒記到期時間 = None。
+    macOS 在 Keychain，Linux / WSL 在 ~/.claude/.credentials.json。
+    只讀不寫：這個 token 只有 Claude Code 自己會更新（更新時 refresh token 會換新，別的程式不該碰）。"""
     raw = None
     if IS_MAC:
         raw = secret_get("Claude Code-credentials")
@@ -197,11 +199,21 @@ def claude_native_token():
         try:
             raw = open(f"{CLAUDE_DIR}/.credentials.json").read()
         except OSError:
-            return None
+            return None, None
     try:
-        return json.loads(raw)["claudeAiOauth"]["accessToken"]
-    except (ValueError, KeyError, TypeError):
-        return None
+        login = json.loads(raw)["claudeAiOauth"]
+        token, exp = login["accessToken"], login.get("expiresAt")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None, None
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not exp > 0:
+        return token, None                             # 看不懂就當成沒記：照常去查
+    return token, exp / 1000 if exp > 1e11 else float(exp)     # Claude Code 記的是毫秒
+
+
+def status_blocks(status):
+    """用量查詢回報的狀態，代表這個帳號現在不能用嗎？
+    Claude 的 allowed_warning 是「還能用，只是快到上限」：照數字評分，不排除。"""
+    return bool(status) and not str(status).startswith("allowed")
 
 
 # ---- 用量 log ------------------------------------------------------------------
@@ -443,6 +455,13 @@ def rename_shared(tool, old, new):
     except OSError as e:          # 記錄只是輔助資料，改不了不擋改名
         print(tr(f"用量記錄沒改到（{e}），舊資料仍掛在 {old} 名下",
                  f"The usage log was not updated ({e}); old records stay under {old}"), file=sys.stderr)
+    try:
+        from . import tokens
+        if tokens.rename(tool, old, new):
+            notes.append(tr("token 記錄", "token log"))
+    except Exception as e:        # 同上：token 記錄裡的名稱對照改不了，不擋改名
+        print(tr(f"token 記錄沒改到（{e}），舊資料可能顯示成未知帳號",
+                 f"The token log was not updated ({e}); old records may show as an unknown account"), file=sys.stderr)
     drop_overview()
     return notes
 

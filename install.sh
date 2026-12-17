@@ -59,8 +59,8 @@ else
   if [[ -z $TAG ]]; then
     # Where releases/latest redirects to (the API would work too, but it is rate limited per IP address).
     TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p')"
-    [[ $TAG == v[0-9]* ]] || die "查不到最新版本（連不上 GitHub？）。可以用 --version v1.6.0 指定版本" \
-                                 "Cannot find the latest version (is GitHub reachable?). You can name one with --version v1.6.0"
+    [[ $TAG == v[0-9]* ]] || die "查不到最新版本（連不上 GitHub？）。可以用 --version v1.7.0 指定版本" \
+                                 "Cannot find the latest version (is GitHub reachable?). You can name one with --version v1.7.0"
   fi
   ROOT="$HOME/.local/share/ai-usage-bar"
   say "下載 AI Usage Bar $TAG…" "Downloading AI Usage Bar $TAG…"

@@ -91,7 +91,7 @@ def test_data_lock_is_free_while_a_query_runs(monkeypatch):
     time.sleep(0.3)                                   # the query is now in flight
     t = time.time()
     live = {"five_hour": {"used_percentage": 55, "resets_at": 2000000000}}
-    assert cli.record_live("personal", live) == {"h5": {"pct": 55.0, "resetsAt": 2000000000}}
+    assert cli.record_live("personal", live) == {"h5": {"pct": 55.0, "resetsAt": 2000000000}, "no5h": False}
     waited = time.time() - t
     worker.join()
     assert waited < 0.8, f"the data lock was held during the query ({waited:.2f}s)"
@@ -112,8 +112,9 @@ def test_rate_limited_falls_back_to_the_last_result(monkeypatch):
     probe = Probe(monkeypatch, result={"error": "HTTP 429"})
     put("work", age=700)
     r, at = claude.cached("work", 600)
-    assert r == RESULT and at is not None
+    assert r == dict(RESULT, stale="429") and at is not None, "the last numbers, marked with the reason"
     assert stored()["work"]["backoff_until"] > time.time() + 800
+    assert stored()["work"]["r"] == RESULT, "the mark is not written into the cache"
     claude.cached("work", 600)
     assert probe.calls == ["work"], "no second request during the back-off"
 

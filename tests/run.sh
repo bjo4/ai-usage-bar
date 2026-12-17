@@ -4,7 +4,8 @@
 #
 #   tests/run.sh            unit tests + end-to-end tests
 #   tests/run.sh unit       pytest only                      (needs pytest, or uv to fetch it)
-#   tests/run.sh e2e        the shell functions in zsh / bash / fish (whichever are installed), renames, agy
+#   tests/run.sh e2e        the shell functions in zsh / bash / fish (whichever are installed), renames, agy,
+#                           the token log
 #   tests/run.sh app        build the menu bar app and test it (macOS, needs swiftc)
 #   tests/run.sh all        everything, including the app
 set -u
@@ -27,6 +28,7 @@ e2e() {
   for sh in zsh bash fish; do bash tests/e2e/launch.sh "$sh" || rc=1; done
   bash tests/e2e/rename.sh || rc=1
   bash tests/e2e/agy.sh || rc=1
+  bash tests/e2e/tokens.sh || rc=1
   [ "$(keychain)" = "$before" ] || { echo "THE DEFAULT KEYCHAIN CHANGED: was $before, now $(keychain)"; rc=1; }
   return $rc
 }
@@ -46,7 +48,7 @@ case "$want" in
   app)  step "menu bar app" app ;;
   all)  step "unit tests" unit; step "end-to-end tests" e2e; step "menu bar app" app ;;
   default) step "unit tests" unit; step "end-to-end tests" e2e ;;
-  *) sed -n '2,10p' "$0"; exit 2 ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac
 echo
 if [ -n "$failed" ]; then echo "FAILED:$failed"; exit 1; fi

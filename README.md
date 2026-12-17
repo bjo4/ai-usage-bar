@@ -35,6 +35,7 @@ conversation.
 | `ai-usage statusline --install` | Shows the current account and the other accounts in Claude Code's status line |
 | `ai-usage line` | One-line summary for tmux / Starship / p10k (`--tmux`, `--ansi`) |
 | `ai-usage log` | Usage history: one curve per account (`--raw` lists records, `--csv` exports) |
+| `ai-usage tokens` | Token log: tokens used per account and model, and the cost at API prices (`--daily`, `--all`, `--json`, `--csv`) |
 | `ai-usage version` | The installed version, and whether a newer one exists (see [Updating](#updating)) |
 | `ai-auto [args]` | Compares the accounts of all three tools and opens the best one (see [Across tools](#across-tools-ai-auto)) |
 | `ai-usage pick` | Shows what `ai-auto` would open and every account's score, without opening anything |
@@ -175,6 +176,8 @@ Top-level keys (next to `claude` and `codex`):
 
 - `lang`: `"zh"` or `"en"`, the interface language (see [Language](#language))
 - `update_check`: `false` stops the automatic check for new versions
+- `token_log`: `false` stops recording token usage in the background; `prices` adds or changes the API price of
+  a model (see Token log under [In the terminal](#in-the-terminal))
 - `auto`: how `ai-auto` chooses (see [Across tools](#across-tools-ai-auto)); by default every installed tool
   takes part with no extra weight
 
@@ -200,6 +203,7 @@ editing the file. The command changes all of these together:
   (Codex)
 - `default` / `order` / `weights` in the config file
 - the usage cache and the usage history (the curve in `ai-usage log` continues instead of splitting in two)
+- the token log (`ai-usage tokens` shows the account's earlier usage under the new name)
 
 The native login can be renamed too (only `default` changes). Names may contain letters, digits and `. _ -`.
 
@@ -260,6 +264,62 @@ ai-usage log --raw                 # every record
 ai-usage log --csv > usage.csv     # export for a spreadsheet
 ```
 
+**Token log**
+
+`ai-usage tokens` shows how many tokens each account and each model used, and what that would cost at API
+prices (Claude Code and Codex; Antigravity is not covered yet).
+
+```
+Token usage · last 7 days
+    account   model                requests  input  cache write  cache read  output  API price
+Claude Code
+    personal  claude-opus-5-5         1,204   3.6K         6.2M      310.6M    1.4M    $139.68
+              claude-haiku-5-5           18     36       208.8K      120.6K   70.2K      $0.06
+    work      claude-sonnet-5-5       2,310   4.6K         9.9M      465.9M    2.3M    $109.66
+              claude-fable-5-2           96    288         1.4M       22.4M  403.2K     $42.26
+Codex
+    personal  gpt-6.3-astra             640   1.2M            —       75.3M  245.1K     $49.64
+
+Total                                 4,268   1.2M        17.7M      874.3M    4.4M    $341.31
+```
+
+```zsh
+ai-usage tokens                       # the last 7 days: tool → account → model
+ai-usage tokens --daily --days 30     # one row per day
+ai-usage tokens --all --tool claude --account work
+ai-usage tokens --model opus          # only models whose name contains "opus"
+ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--json for JSON)
+```
+
+- **Where the numbers come from.** Claude Code and Codex write the token counts of every request into their
+  own session files on this computer (`~/.claude/projects`, `~/.codex/sessions`). Only the model name and the
+  counts are read, not the conversation, and nothing is sent anywhere. The sums per day are kept in
+  `~/.local/state/ai-usage/tokens.db`.
+- **Kept up to date in the background.** The tools delete old session files themselves (Claude Code after 30
+  days by default), so new usage is read at most every 5 minutes whenever the status line refreshes, a tool is
+  opened with `claude-as` and the other launchers, or `ai-usage` runs. What was recorded stays after the
+  session files are gone. The first run takes in everything the session files still hold.
+- **Every request is counted once**, although the session files repeat it (one line per part of an answer,
+  copies in subagent files and in resumed conversations).
+- **Columns.** input = input that was not read from the cache; cache write / cache read = prompt caching;
+  output includes thinking.
+- **API price** is an estimate from the public price lists, as of the date printed under the table. It
+  follows the cache prices, fast mode and the higher prices for long prompts. A subscription is not billed
+  this way; the amount only puts the usage of different models into one unit. A model that is not in the list
+  is shown without a price; add it (or change a price) in the config file, in USD per million tokens:
+
+  ```json
+  { "prices": { "some-new-model": { "in": 3, "out": 15, "cache_read": 0.3, "cache_write": 3.75 } } }
+  ```
+- **Accounts.** The session files name the account by its ID. It is matched to your account names through
+  the native login, the organization ID that comes back with a Claude usage query, the Claude Code status
+  line (`ai-usage statusline --install`) and each Codex account's `auth.json`. Usage that cannot be matched
+  is listed as `unknown`. A Claude conversation continued with another account (`claude-alt -c`) is split
+  between the two; a Codex session counts for the account that started it.
+- **Turning it off.** `"token_log": false` at the top level of the config file, or `AI_USAGE_NO_TOKEN_LOG=1`,
+  stops the background reading. `ai-usage tokens` still reads the session files when you run it.
+- The menu bar app does not show tokens yet, and running only the app does not record them.
+
 **tmux / Starship / p10k**
 
 `ai-usage line` prints a one-line summary: for each tool, the current account's 5-hour and weekly usage in
@@ -285,8 +345,16 @@ when = true
 | Antigravity CLI | agy has a single login (Keychain item `gemini`), so switching means replacing it; each account's copy is kept as `agy-token-<name>`. **Only one account can be in use at a time** | `agy usage` (current account only; the other accounts show their last record) |
 
 - Claude results are cached in `~/.cache/ai-usage/claude-usage.json`, shared by the app, the commands and the
-  status line, and reused for up to 10 minutes (1 minute for the `claude-usage` table, 2 for `*-auto`). After
-  an HTTP 429 nothing is queried for 15 minutes and the last numbers are shown.
+  status line, and reused for up to 10 minutes (1 minute for the `claude-usage` table, 2 for `*-auto`).
+- When new Claude numbers cannot be had, the last ones stay on screen with the reason next to them. After an
+  HTTP 429 nothing is queried for as long as the server's `retry-after` header says (15 minutes when there is
+  none; never less than 1 minute or more than 6 hours). The native login's token is renewed only by Claude
+  Code: once it has expired no query is sent, and the table says to start `claude` with that account once.
+  The stored login is only ever read.
+- A Claude plan without a 5-hour limit (the answer carries weekly numbers only) is shown as
+  `no 5-hour limit`. For `*-auto` its 5-hour window counts as unused. What Claude Code gives the status
+  line cannot tell such a plan from a 5-hour window that has not started, so an account that is in use
+  is queried once to find out; the answer is kept from then on.
 - The Antigravity result is reused for 2 minutes. `ai-usage --fresh`, `claude-usage --fresh` and
   `agy-usage --fresh` skip the caches. Codex is asked every time.
 - Accounts are queried at the same time, and no lock is held while a request is on the network, so the app,
@@ -301,7 +369,9 @@ when = true
 Weekly quota that is not used before the reset is lost, so the account with the largest
 `weekly quota left ÷ hours until the weekly reset × plan weight` goes first. When less than 40% of the 5-hour
 window is left, the score is reduced in proportion. Accounts with less than 3% of the week left, or less than
-10% of the 5-hour window left (unless it resets within 30 minutes), are skipped.
+10% of the 5-hour window left (unless it resets within 30 minutes), are skipped. So is an account the service
+reports as limited (`rejected` for Claude, `limit_reached` for Codex). Claude's `allowed_warning` only means
+"close to a limit": such an account is scored by its numbers like any other.
 
 ### Across tools (`ai-auto`)
 

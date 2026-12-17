@@ -11,7 +11,7 @@ FAKEBIN = os.path.join(TESTS, "fakebin")
 HOME = os.path.realpath(tempfile.mkdtemp(prefix="ai-usage-test-"))
 atexit.register(shutil.rmtree, HOME, True)
 
-os.environ.update(HOME=HOME, AI_USAGE_LANG="zh", AI_USAGE_NO_UPDATE_CHECK="1")
+os.environ.update(HOME=HOME, AI_USAGE_LANG="zh", AI_USAGE_NO_UPDATE_CHECK="1", AI_USAGE_NO_TOKEN_LOG="1")
 for _k in ("AI_USAGE_CONFIG", "AI_USAGE_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME",
            "AGY_FAMILY", "LC_ALL", "LC_MESSAGES"):
     os.environ.pop(_k, None)

@@ -5,6 +5,8 @@ It records its arguments and stdin, then answers from files in $FAKE_CURL_DIR:
   argv.log, stdin.log      one entry appended per call (the tests check that tokens only ever show up in stdin.log)
   codex-<token>.json       Codex usage (…/wham/usage) for that bearer token; missing file -> HTTP 401
   claude-<token>.json      Claude native login usage (…/api/oauth/usage); missing file -> HTTP 401
+  claude-<token>.status    the same request is refused instead: first line = HTTP status, then response headers
+                           (for example "429\nretry-after: 120")
   claude-<token>.headers   Claude setup-token probe (…/v1/messages): the response headers; missing file -> 401
   latest                   update check: the tag releases/latest redirects to; missing file -> exit 6 (offline)
 """
@@ -38,8 +40,13 @@ elif "/wham/usage" in url:
     body = read(f"codex-{token}.json")
     sys.stdout.write(f"{body}\n200" if body else "\n401")
 elif "/api/oauth/usage" in url:
-    body = read(f"claude-{token}.json")
-    sys.stdout.write(f"{body}\n200" if body else "\n401")
+    refused = read(f"claude-{token}.status")
+    body = None if refused else read(f"claude-{token}.json")
+    code, _, extra = (refused or ("200" if body else "401")).partition("\n")
+    if "-D" in args and args[args.index("-D") + 1] == "/dev/stderr":      # response headers, as the real curl writes them
+        sys.stderr.write(f"HTTP/2 {code.strip()}\r\ncontent-type: application/json\r\n"
+                         + "".join(f"{h}\r\n" for h in extra.splitlines() if h.strip()) + "\r\n")
+    sys.stdout.write(f"{body or ''}\n{code.strip()}")
 elif "/v1/messages" in url:
     sys.stdout.write(read(f"claude-{token}.headers") or "HTTP/2 401\n")
 else:

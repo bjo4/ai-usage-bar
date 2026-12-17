@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import __version__, update
 from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, renamed,
-                     score_account, tr, weight, width)
+                     score_account, status_blocks, tr, weight, width)
 
 HELP = tr("""一次看 Claude Code / Codex / Antigravity 所有帳號的用量，以及用指定的帳號開啟這些工具。
 
@@ -18,6 +18,9 @@ HELP = tr("""一次看 Claude Code / Codex / Antigravity 所有帳號的用量�
   ai-usage statusline --uninstall  還原成原本的 statusLine
   ai-usage log [--days N] [--tool T] [--account A]
                                    用量記錄：每個帳號的用量曲線（預設 7 天）；--raw 逐筆、--csv 匯出、--path 位置
+  ai-usage tokens [--days N | --all] [--daily] [--tool T] [--account A] [--model M]
+                                   token 記錄：每個帳號、每個模型用了多少 tokens，以及等同 API 價格（預設 7 天）；
+                                   --daily 每天一行、--json / --csv 匯出、--path 位置
   ai-usage init zsh|bash|fish      印出載入 claude-as 等 shell 函式的指令：eval "$(ai-usage init zsh)"
   ai-usage version                 目前版本，並檢查有沒有新版（--version 只印版本，不連網）
 
@@ -36,6 +39,12 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
 目前帳號的名稱取自環境變數 AI_USAGE_ACCOUNT（claude / claude-as / claude-alt / claude-auto 會設定）；
 沒有這個變數（例如直接執行 claude 執行檔）時，名稱後面加「?」，只顯示、不寫快取和記錄。
 
+token 記錄（Claude Code、Codex；Antigravity 還沒有）讀的是這兩個工具存在這台電腦上的對話記錄
+（~/.claude/projects、~/.codex/sessions），只取模型名稱和 tokens 數字，按天加總存在
+~/.local/state/ai-usage/tokens.db；不讀對話內容、不連網。工具會自己清掉舊的對話記錄，所以狀態列、
+開啟工具、ai-usage 都會順便在背景讀一次（最多 5 分鐘一次）。等同 API 價格是照公開定價估算的，
+訂閱方案不是這樣收費。
+
 設定檔 ~/.config/ai-usage/config.json 最上層可以加：
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
       ai-auto 用。tools = 哪些工具參與（沒寫 = 裝了的都算；同分時排前面的優先）；weights = 工具的分數倍數（沒寫 = 1）
@@ -44,6 +53,11 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
   "update_check": false
       不自動檢查新版（平常一天最多向 GitHub 查一次版本號，有新版時在表格最後多一行提示）；
       環境變數 AI_USAGE_NO_UPDATE_CHECK=1 也可以
+  "token_log": false
+      不在背景自動記錄 token 用量（ai-usage tokens 執行時還是會讀）；環境變數 AI_USAGE_NO_TOKEN_LOG=1 也可以
+  "prices": { "模型名稱": { "in": 3, "out": 15, "cache_read": 0.3, "cache_write": 3.75, "cache_write_1h": 6 } }
+      補上或改掉某個模型的 API 價格（美元 / 每百萬 tokens），ai-usage tokens 估價用。
+      in、out 必填；cache_read、cache_write 沒寫 = 輸入價，cache_write_1h 沒寫 = cache_write
 """, """See the usage of every Claude Code / Codex / Antigravity account at once, and open those tools with a chosen account.
 
   ai-usage [--fresh]               one table with every account (--json for JSON)
@@ -57,6 +71,10 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
   ai-usage log [--days N] [--tool T] [--account A]
                                    usage history: one curve per account (7 days by default); --raw lists records,
                                    --csv exports, --path prints where the log is
+  ai-usage tokens [--days N | --all] [--daily] [--tool T] [--account A] [--model M]
+                                   token log: how many tokens each account and model used, and what that would
+                                   cost at API prices (7 days by default); --daily gives one row per day,
+                                   --json / --csv export, --path prints where the log is
   ai-usage init zsh|bash|fish      print the command that loads claude-as and the other shell functions:
                                    eval "$(ai-usage init zsh)"
   ai-usage version                 current version, and check for a newer one (--version only prints it, offline)
@@ -78,6 +96,13 @@ read from the cache. The current account's name comes from the environment varia
 claude / claude-as / claude-alt / claude-auto); without it (for example when the claude binary is run directly) the
 name is followed by "?" and nothing is written to the cache or the log.
 
+The token log (Claude Code and Codex; not Antigravity yet) is read from the session files those tools keep on this
+computer (~/.claude/projects, ~/.codex/sessions). Only model names and token counts are taken, added up per day in
+~/.local/state/ai-usage/tokens.db; the conversations themselves are not read and nothing goes online. The tools
+delete old session files themselves, so the status line, the launchers and ai-usage read them in the background
+(at most every 5 minutes). The API price is an estimate from the public price lists; a subscription is not billed
+this way.
+
 Top-level keys you can add to ~/.config/ai-usage/config.json:
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
       for ai-auto. tools = which tools take part (default: every installed one; earlier wins a tie);
@@ -88,6 +113,12 @@ Top-level keys you can add to ~/.config/ai-usage/config.json:
   "update_check": false
       do not check for new versions automatically (normally GitHub is asked for the version number at most once
       a day, and a line is added after tables when a newer one exists); AI_USAGE_NO_UPDATE_CHECK=1 works too
+  "token_log": false
+      do not record token usage in the background (ai-usage tokens still reads it when run);
+      AI_USAGE_NO_TOKEN_LOG=1 works too
+  "prices": { "model-name": { "in": 3, "out": 15, "cache_read": 0.3, "cache_write": 3.75, "cache_write_1h": 6 } }
+      add or replace the API price of a model (USD per million tokens), used by ai-usage tokens.
+      in and out are required; cache_read and cache_write default to the input price, cache_write_1h to cache_write
 """)
 
 HOME_DIR = os.path.expanduser("~")
@@ -149,10 +180,10 @@ def meter(pct, elapsed):
     return "".join(out)
 
 
-def cell(w, span, now):
-    """一個窗口：長條 + 已用 % + 距重置時間；沒開窗 = —。"""
+def cell(w, span, now, none="—"):
+    """一個窗口：長條 + 已用 % + 距重置時間；沒開窗 = —（none：這個帳號根本沒有這種額度時改顯示的字）。"""
     if not w:
-        return paint(DIM, pad("—", METER + 13))
+        return paint(DIM, pad(none, METER + 13))
     pct = w["pct"]
     if w.get("resetsAt") and w["resetsAt"] <= now:     # 已過重置時間 → 全新窗口
         pct = 0.0
@@ -217,10 +248,15 @@ def fetch(fresh=False, only=None, claude_ttl=None):
                 note = None
                 if a.get("cachedAt") and now - a["cachedAt"] > 90:
                     note = tr(f"{dur(now - a['cachedAt'])}前", f"{dur(now - a['cachedAt'])} ago")
-                if a.get("status"):
-                    note = f"⚠ {a['status']}" + (tr("，", ", ") + note if note else "")
+                if t == "claude" and a.get("stale"):   # 沿用舊數字：說明為什麼查不到新的
+                    from . import claude
+                    why = claude.stale_reason(a["name"], a["stale"])
+                    note = (note + tr("（", " (") + why + tr("）", ")")) if note else why
+                if a.get("status"):                    # ⚠ 開頭 = 現在不能用，scores() 靠它排除；allowed_warning 還能用
+                    note = (("⚠ " if status_blocks(a["status"]) else "") + a["status"]
+                            + (tr("，", ", ") + note if note else ""))
                 accts.append({"name": a["name"], "current": a.get("current"), "plan": a.get("plan"),
-                              "error": a.get("error"), "note": note,
+                              "error": a.get("error"), "note": note, "no5h": bool(a.get("no5h")),
                               "groups": [(None, {k: a[k] for k in ("h5", "d7") if a.get(k)})]})
         out[t] = {"accounts": accts, "best": best(t, accts, now)}
     return {"at": int(now), "tools": out}
@@ -395,8 +431,9 @@ def table(data):
                 if i == 0 and a.get("note"):
                     extra.append(a["note"])
                 tail = paint(DIM, "  " + tr("，", ", ").join(extra)) if extra else ""
+                none = tr("沒有 5 小時額度", "no 5-hour limit") if a.get("no5h") else "—"
                 rows.append(lead + name + " " * max(1, w - vis)
-                            + cell(g.get("h5"), SPAN["h5"], now) + gap + cell(g.get("d7"), SPAN["d7"], now) + tail)
+                            + cell(g.get("h5"), SPAN["h5"], now, none) + gap + cell(g.get("d7"), SPAN["d7"], now) + tail)
     rows.append("")
     rows.append(paint(DIM, tr("▶ 目前帳號  ★ *-auto 會選  ┃ 時間進度  ", "▶ current  ★ *-auto pick  ┃ time elapsed  "))
                 + paint(BLUE, tr("藍", "blue")) + paint(DIM, tr(" 正常 ", " fine  "))
@@ -452,7 +489,8 @@ def line(data, style):
             pct = 0.0 if not w or (w.get("resetsAt") and w["resetsAt"] <= now) else w["pct"]
             vals.append((pct, pace(pct, elapsed_of(w, SPAN[k], now))))
         worst = max(vals, key=lambda v: v[0])[1]
-        text = f"{SHORT[tool]} {vals[0][0]:.0f}·{vals[1][0]:.0f}%"
+        h5 = "—" if a.get("no5h") and not g.get("h5") else f"{vals[0][0]:.0f}"      # 這個方案沒有 5 小時額度
+        text = f"{SHORT[tool]} {h5}·{vals[1][0]:.0f}%"
         if style == "ansi":
             text = f"\033[{worst}m{text}\033[0m"
         elif style == "tmux":
@@ -486,6 +524,13 @@ def record_live(name, rl):
         except (OSError, ValueError):
             cache = {}
         e = cache.get(name) or {}
+        # no5h = 這個方案有沒有 5 小時額度。Claude Code 傳來的資料看不出來（沒有額度和窗口還沒開始都是
+        # 沒有 five_hour），要靠查詢得知（claude.probe）；這裡沿用查到的答案，免得每次更新都把它蓋掉。
+        old = e.get("r") if isinstance(e.get("r"), dict) else {}
+        if "h5" in r:
+            r["no5h"] = False      # 有 5 小時的數字 = 有這種額度
+        elif "no5h" in old:
+            r["no5h"] = old["no5h"]
         if e.get("r") != r or time.time() - e.get("at", 0) > 60:
             e.update(at=time.time(), r=r)
             cache[name] = e
@@ -497,6 +542,18 @@ def record_live(name, rl):
 
 
 SETTINGS = os.path.expanduser("~/.claude/settings.json")
+
+
+def token_log(session=None, name=None):
+    """Token 記錄（tokens.py）：在背景把新的用量記下來（幾分鐘最多一次）。狀態列另外記下「這個對話是哪個帳號」，
+    之後才對得上對話記錄裡的帳號 ID。只是順便做的事，出錯不影響呼叫端。"""
+    try:
+        from . import tokens
+        if session and name:
+            tokens.note_session(session, name)
+        tokens.scan_later()
+    except Exception:
+        pass
 
 
 def install_statusline(remove=False):
@@ -589,6 +646,10 @@ def statusline(argv):
         bits = []
         for k, label in (("h5", "5h"), ("d7", "7d")):
             w = r.get(k)
+            if k == "h5" and not w and r.get("no5h"):  # 這個方案沒有 5 小時額度：不顯示成 0%
+                if compact:
+                    bits.append(paint(DIM, "—"))
+                continue
             p = pct(w)
             col = pace(p, elapsed_of(w, SPAN[k], now))
             bits.append(paint(col, f"{p:.0f}%") if compact else f"{label} " + paint(col, f"{p:.0f}%"))
@@ -615,6 +676,7 @@ def statusline(argv):
         else:
             parts.append(paint(RED, tr("所有帳號額度都快用完", "every account is almost out of quota")))
     print(paint(DIM, " │ ").join(parts))
+    token_log(data.get("session_id") if isinstance(data, dict) else None, name if sure else None)
 
 
 # ---- 用量記錄 ------------------------------------------------------------------
@@ -745,13 +807,17 @@ def main():
         return statusline(a[1:])
     if cmd == "log":
         return show_log(a[1:])
+    if cmd == "tokens":
+        from . import tokens
+        return tokens.main(a[1:])
     if cmd == "pick":
         return pick(a[1:])
     if cmd == "init":
         return init(a[1:])
     if cmd == "line":
         style = "ansi" if "--ansi" in a else "tmux" if "--tmux" in a else "plain"
-        return print(line(load_overview(120), style))
+        print(line(load_overview(120), style))
+        return token_log()
     if cmd == "watch":
         n = next((int(x) for x in a[1:] if x.isdigit()), 60)
         return watch(max(30, n))
@@ -761,7 +827,8 @@ def main():
     if "--json" in a:
         data = fetch(fresh="--fresh" in a)
         save_overview(data)
-        return print(json.dumps(data, ensure_ascii=False))
+        print(json.dumps(data, ensure_ascii=False))
+        return token_log()
     with ThreadPoolExecutor(1) as ex:                  # 查新版和查用量同時跑，不多等
         note = ex.submit(update.notice)
         data = fetch(fresh="--fresh" in a)
@@ -770,6 +837,7 @@ def main():
     if note.result():
         sys.stdout.flush()
         print(paint(ORANGE, "↑ " + note.result()), file=sys.stderr)
+    token_log()
 
 
 if __name__ == "__main__":     # python -m ai_usage_bar.cli（背景更新用）

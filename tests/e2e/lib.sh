@@ -24,6 +24,7 @@ sandbox_setup() {
   export HOME="$SBX/home"
   export PATH="$FAKEBIN:$BIN_DIR:$PATH"
   export AI_USAGE_LANG=zh AI_USAGE_NO_UPDATE_CHECK=1 NO_COLOR=1 FAKE_CURL_DIR="$SBX/curl" FAKE_AGY_DIR="$SBX/agy"
+  export AI_USAGE_NO_TOKEN_LOG=1                # no background scans of session files; tokens.sh turns them on where it tests them
   export FAKE_PS_KEEP="$SBX/"                   # tests/fakebin/ps hides every agy process outside the sandbox
   unset AI_USAGE_ACCOUNT AI_USAGE_CONFIG CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN CODEX_HOME AGY_FAMILY FAKE_EXIT
   C="$HOME/.config/ai-usage/config.json"

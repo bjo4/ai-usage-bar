@@ -6,7 +6,10 @@
     "cases: one account. h5 / d7 = {pct: percent used, resetsAt: epoch seconds} or null. score null = not usable.",
     "rankings: several accounts; best = the account *-auto picks (null = none usable).",
     "Expected values were worked out by hand from the rule in the README, not copied from either implementation.",
-    "now is 1000000 everywhere; 1 hour = 3600."
+    "now is 1000000 everywhere; 1 hour = 3600.",
+    "backoffs: after HTTP 429, how many seconds to leave an account alone, given the retry-after header of the answer",
+    "  (null = no such header). Python: claude.backoff   Swift: ClaudeFetch.backoff",
+    "  A whole number of seconds is followed, but never less than 60 or more than 21600 (6 hours); anything else = 900."
   ],
   "cases": [
     {"name": "no usage data at all: both windows full",
@@ -114,5 +117,22 @@
     {"name": "a single usable account is picked even with weight 0",
      "now": 1000000, "best": "only", "accounts": [
        {"name": "only", "weight": 0, "h5": null, "d7": {"pct": 50, "resetsAt": 1360000}}]}
+  ],
+  "backoffs": [
+    {"name": "no retry-after header: 15 minutes", "retry_after": null, "wait": 900},
+    {"name": "the server's number is followed", "retry_after": "2377", "wait": 2377},
+    {"name": "spaces around the number", "retry_after": " 120 ", "wait": 120},
+    {"name": "never less than a minute", "retry_after": "5", "wait": 60},
+    {"name": "zero is a minute too", "retry_after": "0", "wait": 60},
+    {"name": "exactly a minute", "retry_after": "60", "wait": 60},
+    {"name": "never more than six hours", "retry_after": "86400", "wait": 21600},
+    {"name": "exactly six hours", "retry_after": "21600", "wait": 21600},
+    {"name": "an absurdly long number is six hours, not an error", "retry_after": "99999999999999999999999999", "wait": 21600},
+    {"name": "a date (the other form HTTP allows) is not understood: 15 minutes", "retry_after": "Wed, 21 Oct 2026 07:28:00 GMT", "wait": 900},
+    {"name": "a negative number", "retry_after": "-30", "wait": 900},
+    {"name": "a fraction", "retry_after": "12.5", "wait": 900},
+    {"name": "a sign", "retry_after": "+30", "wait": 900},
+    {"name": "an empty header", "retry_after": "", "wait": 900},
+    {"name": "digits that are not ASCII", "retry_after": "１２０", "wait": 900}
   ]
 }

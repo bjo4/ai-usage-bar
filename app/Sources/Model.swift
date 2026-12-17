@@ -8,6 +8,7 @@ struct Win: Identifiable {
     let label: String        // 5h / 7d
     let left: Double?        // 剩餘百分比；nil = 不明
     let resetsAt: Date?
+    var noLimit = false      // 這個方案沒有這種額度（Claude：有的方案沒有 5 小時額度）
     var span: TimeInterval { label == "5h" ? 5 * 3600 : 7 * 86400 }   // 窗口長度
     /// 時間進度 0…1（窗口已過多少）；沒有進行中的窗口 = nil
     func elapsed(_ now: Date) -> Double? {
@@ -24,6 +25,7 @@ struct Account: Identifiable {
     let note: String?        // 例如「2時前的記錄」/ "recorded 2h ago"
     let error: String?
     let windows: [Win]
+    var hint: String? = nil  // 數字是舊的時，為什麼查不到新的（顯示在額度下面）
 
     var groups: [(String?, [Win])] {
         var out: [(String?, [Win])] = []

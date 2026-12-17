@@ -22,8 +22,10 @@ func dump() {
         guard let r = results[t] else { continue }
         print("== \(t.rawValue)\(r.available ? "" : L("（未偵測到）", " (not detected)"))")
         for a in r.accounts {
-            let w = a.windows.map { "\($0.group ?? "")\($0.label)=\($0.left.map { String(Int($0)) } ?? "-")%/\($0.resetsAt.map { rel($0) } ?? "-")" }
-            print("  \(a.current ? "▶" : " ") \(a.name) \(a.plan ?? "") \(a.note ?? "") \(a.error ?? "") \(w.joined(separator: " "))")
+            let w = a.windows.map { $0.noLimit ? "\($0.group ?? "")\($0.label)=none" :
+                "\($0.group ?? "")\($0.label)=\($0.left.map { String(Int($0)) } ?? "-")%/\($0.resetsAt.map { rel($0) } ?? "-")" }
+            print("  \(a.current ? "▶" : " ") \(a.name) \(a.plan ?? "") \(a.note ?? "") \(a.error ?? "") \(w.joined(separator: " "))"
+                  + (a.hint.map { " [\($0)]" } ?? ""))
         }
     }
     let cur = UpdateCheck.current ?? "?", latest = UpdateCheck.latest(force: false) ?? "?"

@@ -57,7 +57,8 @@ extension Win {
 // MARK: - 自我測試
 
 /// `AIUsage --selftest <tests/score_vectors.json>`：用和 Python 同一組案例驗證評分。回傳結束碼。
-/// cases 直接驗算分數；rankings 走 App 實際的路徑（usedWin → ToolState.best）驗「建議」選誰。
+/// cases 直接驗算分數；rankings 走 App 實際的路徑（usedWin → ToolState.best）驗「建議」選誰；
+/// backoffs 驗被 429 之後要等多久（ClaudeFetch.backoff）。
 func selftest(_ path: String) -> Int32 {
     guard let d = FileManager.default.contents(atPath: path), let root = json(d) else {
         print("cannot read \(path)")
@@ -98,6 +99,15 @@ func selftest(_ path: String) -> Int32 {
         if got != want {
             failed += 1
             print("FAIL ranking \(r["name"] as? String ?? "?"): got \(got ?? "null"), want \(want ?? "null")")
+        }
+    }
+
+    for c in root["backoffs"] as? [[String: Any]] ?? [] {
+        total += 1
+        let got = ClaudeFetch.backoff(c["retry_after"] as? String)
+        if got != num(c["wait"]) {
+            failed += 1
+            print("FAIL backoff \(c["name"] as? String ?? "?"): got \(got), want \(show(num(c["wait"])))")
         }
     }
 

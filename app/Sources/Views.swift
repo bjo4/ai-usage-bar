@@ -136,7 +136,12 @@ struct WinCell: View {
                         .foregroundStyle(.tertiary).lineLimit(1)
                 }
             }
-            Meter(used: used, elapsed: e)
+            if w.noLimit {
+                Text(L("沒有 5 小時額度", "no 5-hour limit")).font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                    .frame(height: 12)
+            } else {
+                Meter(used: used, elapsed: e)
+            }
             if let r = w.resetsAt, e != nil {
                 Text(L("現在 \(dur(w.span - r.timeIntervalSince(now)))／\(dur(w.span))",
                        "now \(dur(w.span - r.timeIntervalSince(now))) / \(dur(w.span))"))
@@ -198,6 +203,11 @@ struct AccountCard: View {
                             if g.1.count == 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
                         }
                     }
+                }
+                if let h = a.hint {                        // 數字是舊的：為什麼查不到新的
+                    Label(h, systemImage: "exclamationmark.circle")
+                        .font(.system(size: 10)).foregroundStyle(.orange).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

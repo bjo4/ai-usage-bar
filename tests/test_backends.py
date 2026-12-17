@@ -22,7 +22,7 @@ def no_token_in_argv(fake_curl, *tokens):
 
 
 def test_claude_native_usage(fake_curl, monkeypatch):
-    monkeypatch.setattr(claude, "claude_native_token", lambda: CLAUDE_TOKEN)
+    monkeypatch.setattr(claude, "claude_native_login", lambda: (CLAUDE_TOKEN, None))
     (fake_curl / f"claude-{CLAUDE_TOKEN}.json").write_text(json.dumps({
         "five_hour": {"utilization": 24.0, "resets_at": "2030-01-01T00:00:00.123456+00:00"},
         "seven_day": {"utilization": 60, "resets_at": "2030-01-03T00:00:00Z"}}))
@@ -32,17 +32,17 @@ def test_claude_native_usage(fake_curl, monkeypatch):
 
 
 def test_claude_native_window_not_started(fake_curl, monkeypatch):
-    monkeypatch.setattr(claude, "claude_native_token", lambda: CLAUDE_TOKEN)
+    monkeypatch.setattr(claude, "claude_native_login", lambda: (CLAUDE_TOKEN, None))
     (fake_curl / f"claude-{CLAUDE_TOKEN}.json").write_text(json.dumps({
         "five_hour": None, "seven_day": {"utilization": 5, "resets_at": None}}))
     assert claude.personal() == {"d7": {"pct": 5.0, "resetsAt": None}}
 
 
 def test_claude_native_errors(fake_curl, monkeypatch):
-    monkeypatch.setattr(claude, "claude_native_token", lambda: None)
+    monkeypatch.setattr(claude, "claude_native_login", lambda: (None, None))
     assert "找不到 Claude Code 登入" in claude.personal()["error"]
     assert not (fake_curl / "argv.log").exists(), "no login, no request"
-    monkeypatch.setattr(claude, "claude_native_token", lambda: "sk-ant-oat01-EXPIRED")
+    monkeypatch.setattr(claude, "claude_native_login", lambda: ("sk-ant-oat01-EXPIRED", None))
     assert claude.personal()["error"].startswith("HTTP 401")
 
 

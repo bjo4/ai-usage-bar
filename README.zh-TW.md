@@ -29,6 +29,7 @@
 | `ai-usage statusline --install` | 在 Claude Code 底部狀態列顯示目前帳號與其他帳號用量 |
 | `ai-usage line` | 一行摘要，給 tmux／Starship／p10k 用（`--tmux`、`--ansi`） |
 | `ai-usage log` | 用量記錄：每個帳號一條曲線（`--raw` 逐筆、`--csv` 匯出） |
+| `ai-usage tokens` | Token 記錄：每個帳號、每個模型用了多少 tokens，以及等同 API 價格（`--daily`、`--all`、`--json`、`--csv`） |
 | `ai-usage version` | 目前版本，並檢查有沒有新版（見[更新](#更新)） |
 | `ai-auto [參數]` | 三個工具的帳號一起比，開最適合的工具與帳號（見[跨工具](#跨工具ai-auto)） |
 | `ai-usage pick` | 只顯示 `ai-auto` 會選誰和每個帳號的分數，不開啟 |
@@ -152,6 +153,7 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 
 - `lang`：`"zh"` 或 `"en"`，介面語言（見[語言](#語言)）
 - `update_check`：設成 `false` 就不自動檢查新版
+- `token_log`：設成 `false` 就不在背景記錄 token 用量；`prices`：補上或修改某個模型的 API 價格（見 Token 記錄）
 - `auto`：調整 `ai-auto` 怎麼選（見[跨工具](#跨工具ai-auto)）；沒寫 = 裝了的工具都參與、不加權
 
 ### 語言
@@ -174,6 +176,7 @@ claude-rename work team      # codex-rename、agy-rename 用法相同
 - 登入資料：Keychain 項目或 token 檔（Claude、Antigravity）、`~/.codex-accounts/` 下的目錄（Codex）
 - 設定檔裡的 `default`／`order`／`weights`
 - 用量快取與用量記錄（`ai-usage log` 的曲線會接起來，不會變成兩個帳號）
+- Token 記錄（`ai-usage tokens` 會把這個帳號之前的用量列在新名稱下）
 
 原生登入也能改名（只是換設定檔的 `default`）。名稱可用英文字母、數字與 `. _ -`。
 
@@ -227,6 +230,55 @@ ai-usage log --raw                 # 逐筆
 ai-usage log --csv > usage.csv     # 匯出（試算表用）
 ```
 
+**Token 記錄**
+
+`ai-usage tokens` 列出每個帳號、每個模型用了多少 tokens，以及這些用量照 API 計價要多少錢
+（Claude Code 與 Codex；Antigravity 還沒有）。
+
+```
+Token 用量 · 最近 7 天
+    帳號      模型                  請求  輸入  快取寫入  快取讀取    輸出  API 價格
+Claude Code
+    personal  claude-opus-5-5      1,204  3.6K      6.2M    310.6M    1.4M   $139.68
+              claude-haiku-5-5        18    36    208.8K    120.6K   70.2K     $0.06
+    work      claude-sonnet-5-5    2,310  4.6K      9.9M    465.9M    2.3M   $109.66
+              claude-fable-5-2        96   288      1.4M     22.4M  403.2K    $42.26
+Codex
+    personal  gpt-6.3-astra          640  1.2M         —     75.3M  245.1K    $49.64
+
+合計                               4,268  1.2M     17.7M    874.3M    4.4M   $341.31
+```
+
+```zsh
+ai-usage tokens                       # 最近 7 天：工具 → 帳號 → 模型
+ai-usage tokens --daily --days 30     # 每天一行
+ai-usage tokens --all --tool claude --account work
+ai-usage tokens --model opus          # 只看名稱含 opus 的模型
+ai-usage tokens --csv > tokens.csv    # 每天、每個帳號、每個模型一列（--json 輸出 JSON）
+```
+
+- **資料來源**：Claude Code 和 Codex 本來就會把每次請求的 tokens 數字寫進自己存在這台電腦上的對話記錄
+  （`~/.claude/projects`、`~/.codex/sessions`）。這裡只讀模型名稱和數字，不讀對話內容，也不會傳到任何地方；
+  按天加總後存在 `~/.local/state/ai-usage/tokens.db`。
+- **在背景自動更新**：工具會自己清掉舊的對話記錄（Claude Code 預設留 30 天），所以狀態列更新、用 `claude-as`
+  等指令開啟工具、執行 `ai-usage` 時，都會順便把新的用量讀進來（最多 5 分鐘一次）。記下來的數字在對話記錄被清掉後仍然保留；
+  第一次執行會把還留著的對話記錄全部讀進來。
+- **每次請求只算一次**：對話記錄裡同一次請求會重複出現（回應的每個部分各一行、subagent 的記錄檔、接續對話時的複製）。
+- **欄位**：輸入＝沒有走快取的輸入；快取寫入／快取讀取＝prompt caching；輸出包含思考（thinking）。
+- **API 價格**是照公開定價估算的（表格下方會寫是哪一天的價格），快取價、快速模式、長上下文的加價都有算。
+  訂閱方案不是這樣收費，這個金額只是把不同模型的用量換算成同一個單位。價目表裡沒有的模型不估價；
+  可以在設定檔自己補上或改價（美元／每百萬 tokens）：
+
+  ```json
+  { "prices": { "some-new-model": { "in": 3, "out": 15, "cache_read": 0.3, "cache_write": 3.75 } } }
+  ```
+- **帳號**：對話記錄裡只有帳號的 ID，要對回你取的帳號名稱。依據有：原生登入、查 Claude 用量時回應帶的組織 ID、
+  Claude Code 狀態列（`ai-usage statusline --install`）、Codex 各帳號的 `auth.json`。對不上的用量列在「未知」。
+  Claude 的對話中途換帳號接續（`claude-alt -c`）會分別記到兩個帳號；Codex 的對話算在開啟它的帳號上。
+- **關閉**：設定檔最上層加 `"token_log": false`，或設環境變數 `AI_USAGE_NO_TOKEN_LOG=1`，就不在背景讀取；
+  執行 `ai-usage tokens` 時還是會讀。
+- 選單列 App 目前不顯示 tokens；只開 App、不用指令的話不會記錄。
+
 **tmux／Starship／p10k**
 
 `ai-usage line` 輸出一行摘要（各工具目前帳號的 5 小時·7 天已用 %，快取 2 分鐘），例如 `Claude 27·18%  Codex 0·14%  Gemini 0·10%`。
@@ -250,8 +302,11 @@ when = true
 | Codex | `~/.codex-accounts/<名稱>`，只有 `auth.json` 是自己的，其餘 symlink 回 `~/.codex`，以 `CODEX_HOME` 開啟 | `chatgpt.com/backend-api/wham/usage`（與 `/status` 相同，不耗額度） |
 | Antigravity CLI | agy 只有一個登入位置（Keychain `gemini`），切換＝替換那筆；各帳號的副本存在 `agy-token-<名稱>`。**同一時間只能用一個帳號** | `agy usage`（只能查目前帳號；其他帳號顯示最後一次記錄） |
 
-- Claude 的查詢結果快取在 `~/.cache/ai-usage/claude-usage.json`（App、指令、狀態列共用），最多沿用 10 分鐘（`claude-usage` 的表格 1 分鐘、`*-auto` 2 分鐘）；
-  被限流（HTTP 429）後 15 分鐘內不再查，沿用上次的數字。
+- Claude 的查詢結果快取在 `~/.cache/ai-usage/claude-usage.json`（App、指令、狀態列共用），最多沿用 10 分鐘（`claude-usage` 的表格 1 分鐘、`*-auto` 2 分鐘）。
+- 查不到新的 Claude 數字時，沿用上次的數字，並在旁邊註明原因。被限流（HTTP 429）後照伺服器回的 `retry-after` 等（沒回就等 15 分鐘；最少 1 分鐘、最多 6 小時），這段時間不再查。
+  原生登入的 token 只有 Claude Code 會更新：過期後不送查詢，表格會提示用該帳號開一次 `claude`。存在電腦裡的登入只讀不寫。
+- 沒有 5 小時額度的 Claude 方案（回應只有 7 天的數字）顯示為「沒有 5 小時額度」；`*-auto` 評分時，它的 5 小時視為沒用過。
+  Claude Code 給狀態列的資料分不出「沒有這種額度」和「5 小時窗還沒開始」，所以使用中的帳號會查一次來確認，之後沿用這個答案。
 - Antigravity 的結果沿用 2 分鐘。`ai-usage --fresh`、`claude-usage --fresh`、`agy-usage --fresh` 會略過快取；Codex 每次都查。
 - 各帳號同時查詢，而且連網的時候不佔著鎖，所以 App、指令、狀態列不會互相卡住。兩邊同時要查同一個 Claude 帳號時只會送一次請求，兩邊用同一個結果。
 - App 每 10 分鐘更新 Claude、每 3 分鐘更新 Codex／Antigravity。
@@ -261,6 +316,7 @@ when = true
 
 週額度到期沒用完就浪費了，所以優先用「剩餘週額度 ÷ 距週重置小時數 × 方案倍數」最大的帳號；
 5 小時剩不到 40% 時按比例打折；週剩不到 3%，或 5 小時剩不到 10%（30 分鐘內會重置的除外）的帳號直接排除。
+服務回報已被限制的帳號（Claude 的 `rejected`、Codex 的 `limit_reached`）也排除；Claude 的 `allowed_warning` 只是「接近上限」，照數字評分，不排除。
 
 ### 跨工具（`ai-auto`）
 

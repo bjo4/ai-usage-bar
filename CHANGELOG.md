@@ -4,6 +4,30 @@ What changed in each release, newest first. Dates are YYYY-MM-DD. How to upgrade
 
 <!-- One line per item: GitHub shows line breaks inside release notes as they are, and scripts/release.sh copies the section of the version being released into the release notes. -->
 
+## 1.7.0 — 2026-12-18
+
+### Added
+- **Token log: `ai-usage tokens`.** Shows how many tokens each account and each model used (requests, input, cache write, cache read, output) for Claude Code and Codex, and what that usage would cost at API prices. `--daily` gives one row per day, `--days N` / `--all` set the period, `--tool`, `--account` and `--model` filter, `--json` and `--csv` export.
+- The numbers come from the session files Claude Code and Codex already keep on this computer; only model names and token counts are read, not the conversations, and nothing goes online. Each request is counted once, however often the files repeat it. The sums per day are kept in `~/.local/state/ai-usage/tokens.db`, so they stay after the tools delete their old session files (Claude Code does after 30 days by default).
+- The log is brought up to date in the background, at most every 5 minutes, when the Claude Code status line refreshes, when a tool is opened with `claude-as` and the other launchers, and when `ai-usage` runs. To turn that off: `"token_log": false` in the config file or `AI_USAGE_NO_TOKEN_LOG=1`.
+- API prices are built in (as of 2026-12-17) and follow cache prices, fast mode and the higher prices for long prompts. `"prices"` in the config file adds a model that is missing or changes a price.
+- Renaming an account carries its token records to the new name.
+- `claude-usage --json` has two more fields per account: `stale` (`"429"`, `"expired"` or null: why the numbers are old) and `no5h` (the plan has no 5-hour limit).
+
+### Changed
+- **Old Claude numbers now come with the reason.** When usage cannot be refreshed, the last numbers are shown as before, and `claude-usage`, `ai-usage` and the menu bar app now say why next to them. Until now they were shown without a word, however old they were.
+- After an HTTP 429 the wait follows the server's `retry-after` header (never less than 1 minute or more than 6 hours; 15 minutes when there is no header). It was always 15 minutes, so a longer wait asked for by the server was ignored.
+- A Claude plan without a 5-hour limit is shown as "no 5-hour limit" in the tables and in the app, and the status line leaves the 5-hour figure out. It used to look like a 5-hour window with 0% used. An account that is in use is queried once to find out which kind of plan it has (the status line's data cannot tell); the answer is kept.
+
+### Fixed
+- **Native Claude login whose token had expired.** Only Claude Code renews that token, so it expires when all recent sessions ran on other accounts. The usage query then got HTTP 429, which was taken for a rate limit: it was tried again every 15 minutes and the table showed numbers that could be a day old. The expiry time is now checked first, no request is sent, and the table says to run `claude-as <name>` once. The stored login is only read, never changed.
+- **An account close to a limit was treated as unusable.** Claude reports such an account as `allowed_warning`: still usable. `claude-auto` and `ai-auto` left it out, and the menu bar app showed "status allowed_warning" in place of its numbers. It is now scored and shown like any other account; only a status that does not start with `allowed` (such as `rejected`) takes an account out.
+
+### Notes
+- Antigravity is not in the token log yet: it keeps its usage in a format that is not documented.
+- The menu bar app does not show tokens yet, and running only the app does not record them.
+- Usage is matched to your account names through the native login, the organization ID returned with a Claude usage query, the Claude Code status line and each Codex account's `auth.json`. Usage that cannot be matched is listed as `unknown`.
+
 ## 1.6.0 — 2026-12-17
 
 ### Added

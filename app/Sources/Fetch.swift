@@ -206,21 +206,67 @@ enum UsageLog {
 enum ClaudeFetch {
     static let cacheDir = "\(home)/.cache/ai-usage"
     static let cachePath = "\(cacheDir)/claude-usage.json"
-    static let backoff: TimeInterval = 900
     static let probeModel = "claude-haiku-5-5"
 
-    static func personal() -> [String: Any] {
+    /// 被 429 之後幾秒內不再查：照回應的 retry-after（整數秒），最少 1 分鐘、最多 6 小時；
+    /// 沒有這個 header、或不是整數秒 = 15 分鐘。
+    /// 規則同 claude.py 的 backoff，共用案例在 tests/score_vectors.json 的 backoffs（AIUsage --selftest 會驗）。
+    static func backoff(_ retryAfter: String?) -> TimeInterval {
+        guard let s = retryAfter?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty,
+              s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return 900 }
+        return min(21600, max(60, Double(s) ?? 21600))
+    }
+
+    /// 沿用舊數字的原因（cached() 結果裡的 stale）→ 給人看的說明
+    static func staleReason(_ name: String, _ stale: String?) -> String? {
+        switch stale {
+        case "expired": return L("登入的 token 過期了，執行 claude-as \(name) 一次就會更新",
+                                 "login token expired; run claude-as \(name) once to renew it")
+        case "429": return L("HTTP 429，晚點再查", "HTTP 429, will ask again later")
+        default: return nil
+        }
+    }
+
+    /// Claude Code 記的到期時間（毫秒）→ epoch 秒；沒記或看不懂 = nil（照常去查）
+    static func expiry(_ v: Any?) -> Double? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let x = n.doubleValue
+        guard x > 0 else { return nil }
+        return x > 1e11 ? x / 1000 : x
+    }
+
+    /// Claude Code 的原生登入 → (access token, 是否已過期)。只讀 Keychain、不寫：這個 token 只有 Claude Code 自己會更新。
+    static func nativeLogin() -> (token: String, expired: Bool)? {
         guard let raw = Keychain.read("Claude Code-credentials"),
               let cred = json(Data(raw.utf8)), let oauth = cred["claudeAiOauth"] as? [String: Any],
-              let token = oauth["accessToken"] as? String else {
+              let token = oauth["accessToken"] as? String else { return nil }
+        return (token, expiry(oauth["expiresAt"]).map { $0 <= Date().timeIntervalSince1970 } ?? false)
+    }
+
+    /// 用量查詢回報的狀態，代表這個帳號現在不能用嗎？allowed_warning = 還能用，只是快到上限（同 common.status_blocks）
+    static func statusBlocks(_ status: String?) -> Bool {
+        guard let status, !status.isEmpty else { return false }
+        return !status.hasPrefix("allowed")
+    }
+
+    static func personal(_ name: String) -> [String: Any] {
+        guard let (token, isExpired) = nativeLogin() else {
             return ["error": L("找不到 Claude Code 登入（先執行 claude 登入）", "No Claude Code login found (run claude and sign in first)")]
+        }
+        let expired = staleReason(name, "expired") ?? ""
+        if isExpired {
+            // 過期的 token 送出去只會換來 429（看起來像被限流），而且只有 Claude Code 會更新它：不送
+            return ["expired": true, "error": expired]
         }
         let r = curl("https://api.anthropic.com/api/oauth/usage",
                      headers: ["Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20"])
-        guard r.code == 200, let d = json(r.body) else {
-            return ["error": "HTTP \(r.code)" + (r.code == 401 ? L("（token 過期，開一次 claude 會自動更新）",
-                                                               " (token expired; start claude once to refresh it)") : "")]
+        if r.code == 401 { return ["expired": true, "error": "HTTP 401" + L("（", " (") + expired + L("）", ")")] }
+        if r.code == 429 {
+            var e: [String: Any] = ["error": "HTTP 429"]
+            if let wait = r.headers["retry-after"] { e["retry_after"] = wait }
+            return e
         }
+        guard r.code == 200, let d = json(r.body) else { return ["error": "HTTP \(r.code)"] }
         var res: [String: Any] = [:]
         for (key, name) in [("five_hour", "h5"), ("seven_day", "d7")] {
             if let w = d[key] as? [String: Any], let u = num(w["utilization"]) {
@@ -240,13 +286,20 @@ enum ClaudeFetch {
                      headers: ["Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20",
                                "anthropic-version": "2023-06-01", "content-type": "application/json"], body: payload)
         let p = "anthropic-ratelimit-unified-"
-        guard let status = r.headers[p + "status"] else { return ["error": "HTTP \(r.code) \(r.err)".trimmingCharacters(in: .whitespaces)] }
+        guard let status = r.headers[p + "status"] else {
+            var e: [String: Any] = ["error": "HTTP \(r.code) \(r.err)".trimmingCharacters(in: .whitespaces)]
+            if r.code == 429, let wait = r.headers["retry-after"] { e["retry_after"] = wait }
+            return e
+        }
         var res: [String: Any] = [:]
         for (w, key) in [("5h", "h5"), ("7d", "d7")] {
             if let u = r.headers["\(p)\(w)-utilization"].flatMap(Double.init) {
                 res[key] = ["pct": u * 100, "resetsAt": orNull(epoch(r.headers["\(p)\(w)-reset"]).map { Int($0) })]
             }
         }
+        // 回應裡完全沒有 5 小時的 header = 這個方案沒有 5 小時額度。
+        // 有的話一定會回報：剛送出的這個請求本身就會讓 5 小時窗開始。
+        res["no5h"] = !r.headers.keys.contains(where: { $0.hasPrefix(p + "5h-") })
         if status != "allowed" { res["status"] = status }
         return res
     }
@@ -267,26 +320,49 @@ enum ClaudeFetch {
         }
     }
 
+    /// 快取還新，但看不出這個方案有沒有 5 小時額度 → 值得查一次問清楚（問不到就隔一小時再問）。
+    /// 帳號使用中的時候，快取一直由狀態列更新，輪不到查詢；而 Claude Code 給狀態列的資料分不出
+    /// 「沒有 5 小時額度」和「5 小時窗還沒開始」。查到之後 no5h 留在結果裡，狀態列會沿用（cli.record_live）。
+    /// 原生登入不問：它的回應一樣分不出來。規則同 claude.py 的 _ask_5h。
+    static func ask5h(_ e: [String: Any], _ good: [String: Any], isDefault: Bool, now: Double) -> Bool {
+        if isDefault || good["h5"] is [String: Any] || good["no5h"] != nil { return false }
+        if let asked = num(e["asked5h"]), now - asked < 3600 { return false }
+        return true
+    }
+
     /// 不用連網就有答案 → (結果, 快取時間)；需要重查 → nil
-    static func peek(_ name: String, ttl: TimeInterval) -> ([String: Any], Double?)? {
+    static func peek(_ name: String, isDefault: Bool, ttl: TimeInterval) -> ([String: Any], Double?)? {
         let now = Date().timeIntervalSince1970
         let e = locked(dataLock) { readCache()[name] as? [String: Any] ?? [:] }
         let at = num(e["at"])
         let good = at != nil ? e["r"] as? [String: Any] : nil
-        if let good, let at, now - at < ttl { return (good, at) }
-        if (num(e["backoff_until"]) ?? 0) > now {
-            if let good { return (good, at) }
-            return (["error": L("HTTP 429（稍後再查）", "HTTP 429 (retry later)")], nil)
+        let until = num(e["backoff_until"]) ?? 0
+        let waiting = until > now
+        if let good, let at, now - at < ttl {
+            if waiting || !ask5h(e, good, isDefault: isDefault, now: now) { return (good, at) }
+            return nil
+        }
+        if waiting {
+            if isDefault, nativeLogin()?.expired == true {
+                // 還在等，但真正的原因是 token 過期（過期的 token 每送一次就換來一個 429）：說這個，使用者才有辦法處理
+                if var good { good["stale"] = "expired"; return (good, at) }
+                return (["expired": true, "error": staleReason(name, "expired") ?? ""], nil)
+            }
+            if var good { good["stale"] = "429"; return (good, at) }
+            let mins = Int((until - now) / 60) + 1
+            return (["error": L("HTTP 429（約 \(mins) 分鐘後再查）", "HTTP 429 (next try in about \(mins) min)")], nil)
         }
         return nil
     }
 
-    /// 回傳 (結果, 快取時間或 nil)。成功的結果寫入快取；被 429 時改用上次成功的結果。
+    /// 回傳 (結果, 快取時間或 nil)。成功的結果寫入快取。
+    /// 查不到新的（被 429、原生登入的 token 過期）而手上有上次成功的結果：回傳那份，多一個
+    /// stale = "429" | "expired" 說明原因（只在回傳值裡，不寫進快取）。
     static func cached(_ name: String, isDefault: Bool, ttl: TimeInterval) -> ([String: Any], Double?) {
-        if let hit = peek(name, ttl: ttl) { return hit }
+        if let hit = peek(name, isDefault: isDefault, ttl: ttl) { return hit }
         return locked(queryLock(name)) { () -> ([String: Any], Double?) in
-            if let hit = peek(name, ttl: ttl) { return hit }       // 等查詢鎖的時候，別的行程可能已經查好了
-            let r = isDefault ? personal() : probe(name)
+            if let hit = peek(name, isDefault: isDefault, ttl: ttl) { return hit }       // 等查詢鎖的時候，別的行程可能已經查好了
+            let r = isDefault ? personal(name) : probe(name)
             let now = Date().timeIntervalSince1970
             let failed = r["error"] as? String
             let stale = locked(dataLock) { () -> ([String: Any], Double?)? in
@@ -297,12 +373,21 @@ enum ClaudeFetch {
                     writeCache(cache)
                     return nil
                 }
-                guard failed.contains("429") else { return nil }
-                e["backoff_until"] = now + backoff
-                cache[name] = e
-                writeCache(cache)
-                if let at = num(e["at"]), let good = e["r"] as? [String: Any] { return (good, at) }
-                return nil
+                let at = num(e["at"])
+                var good = at != nil ? e["r"] as? [String: Any] : nil
+                let expired = r["expired"] as? Bool == true
+                let fresh = good != nil && now - (at ?? 0) < ttl
+                let limited = failed.contains("429") && !expired
+                if limited { e["backoff_until"] = now + backoff(r["retry_after"] as? String) }
+                if fresh { e["asked5h"] = now }            // 數字還新，這次只是想問方案有沒有 5 小時額度（ask5h）
+                if limited || fresh {
+                    cache[name] = e
+                    writeCache(cache)
+                }
+                if fresh { return good.map { ($0, at) } }
+                guard expired || limited else { return nil }   // 其他錯誤：照實回報
+                good?["stale"] = expired ? "expired" : "429"   // expired 不記等待時間：Claude Code 一更新 token，下一次就查得到
+                return good.map { ($0, at) }
             }
             if let stale { return stale }
             if failed == nil { UsageLog.record("claude", name, h5: UsageLog.win(r["h5"]), d7: UsageLog.win(r["d7"])) }
@@ -319,14 +404,20 @@ enum ClaudeFetch {
         let accounts = concurrentMap(names) { n -> Account in      // 帳號之間同時查
             let (r, at) = cached(n, isDefault: n == cfg.defaultName, ttl: ttl)
             var err = r["error"] as? String
-            if err == nil, let s = r["status"] as? String { err = L("狀態 \(s)", "status \(s)") }
+            let status = r["status"] as? String
+            if err == nil, let status, statusBlocks(status) { err = L("狀態 \(status)", "status \(status)") }
+            // allowed_warning（還能用，只是接近上限）不是錯誤：數字照常顯示，接近上限由數字的顏色表達
             let note = at.flatMap { t -> String? in
                 guard Date().timeIntervalSince1970 - t > 90 else { return nil }
                 let age = rel(Date(timeIntervalSince1970: t))
                 return L("\(age)前的資料", "data from \(age) ago")
             }
+            var h5 = usedWin("5h", r["h5"])
+            if r["h5"] == nil, r["no5h"] as? Bool == true {        // 沒有 5 小時額度：不顯示成「用了 0%」
+                h5 = Win(group: nil, label: "5h", left: nil, resetsAt: nil, noLimit: true)
+            }
             return Account(name: n, current: n == current, plan: nil, note: note, error: err,
-                           windows: [usedWin("5h", r["h5"]), usedWin("7d", r["d7"])])
+                           windows: [h5, usedWin("7d", r["d7"])], hint: staleReason(n, r["stale"] as? String))
         }
         return (true, accounts)
     }

@@ -290,10 +290,21 @@ def auto_all(args):
     AS[tool](name, args)
 
 
+def _token_log():
+    """開工具之前，順便在背景把上次留下的 token 用量記下來（tokens.scan_later，幾分鐘最多一次）。"""
+    try:
+        from . import tokens
+        tokens.scan_later()
+    except Exception:
+        pass
+
+
 def main(cmd, a):
     """cmd：as / alt / auto / native / add；a：後面的參數（第一個是工具）。"""
     tool = a[0] if a else ""
     rest = a[1:]
+    if cmd != "add":
+        _token_log()
     if cmd == "auto" and tool == "all":
         return auto_all(rest)
     table = {"as": AS, "alt": ALT, "auto": AUTO, "native": NATIVE, "add": ADD}[cmd]

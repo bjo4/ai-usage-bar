@@ -31,6 +31,14 @@ json.dump(d, open(sys.argv[2], "w"))
 PY
 out="$("$BIN" --selftest "$SBX/wrong.json" 2>&1)"; rc=$?
 chk "a score that is off by 0.1% is reported" '(( rc == 1 )) && [[ "$out" == *"1 of 3750 checks failed" ]]'
+python3 - "$REPO/tests/score_vectors.json" "$SBX/wrong-wait.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["backoffs"][1]["wait"] += 1
+json.dump(d, open(sys.argv[2], "w"))
+PY
+out="$("$BIN" --selftest "$SBX/wrong-wait.json" 2>&1)"; rc=$?
+chk "a wait after HTTP 429 that is off by a second is reported" '(( rc == 1 )) && [[ "$out" == *"FAIL backoff"*"1 of "*" checks failed" ]]'
 
 echo "== the app reads what the commands write"
 echo sk-ant-oat01-FAKEWORK | claude-usage --add work 2>/dev/null
@@ -91,6 +99,70 @@ out="$("$BIN" --dump 2>&1)"
 chk "query lock held by a command: the app waits, then uses that command's result (23% and 88% left)" '[[ "$(took "$t" 2.0)" == True && "$out" == *"5h=23%/"*"7d=88%/"* && "$out" != *HTTP* ]]'
 wait
 chk "the cache file is still valid JSON with one entry" '[[ "$(j "$K" "sorted(d), d[\"work\"][\"r\"][\"h5\"][\"pct\"]")" == "(['"'"'work'"'"'], 77)" ]]'
+echo "== old numbers come with the reason, in the app and in the commands"
+# The app cannot go online here: whatever it shows for these accounts comes from the cache and the Keychain.
+sent() { if [ -f "$FAKE_CURL_DIR/argv.log" ]; then wc -l < "$FAKE_CURL_DIR/argv.log" | tr -d ' '; else echo 0; fi; }   # requests the commands sent
+edit() { python3 -c 'import json, sys, time; d = json.load(open(sys.argv[1])); now = time.time(); exec(sys.argv[2]); json.dump(d, open(sys.argv[1], "w"))' "$K" "$1"; }
+# A plan without a 5-hour limit: the answer carries weekly numbers only. The commands store that; the app reads it.
+echo sk-ant-oat01-FAKETEAM | claude-usage --add team 2>/dev/null
+printf 'HTTP/2 200\nanthropic-ratelimit-unified-status: allowed\nanthropic-ratelimit-unified-7d-utilization: 0.75\nanthropic-ratelimit-unified-7d-reset: %s\n' "$((NOW + 90000))" > "$FAKE_CURL_DIR/claude-sk-ant-oat01-FAKETEAM.headers"
+out="$(AI_USAGE_LANG=en claude-usage --fresh team 2>&1)"
+chk "the commands: an answer without 5-hour numbers is a plan with no 5-hour limit" '[[ "$out" == *"team"*"no 5-hour limit"*"75%"* && "$(j "$K" "d[\"team\"][\"r\"][\"no5h\"]")" == True && "$(sent)" == 1 ]]'
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
+chk "the app shows the same from the cache, not \"0% of 5 hours used\"" '[[ "$out" == *"team"*"5h=none 7d=25%/"* ]]'
+# HTTP 429 some minutes ago: both wait until the time stored with the entry, and say why the numbers are old.
+edit 'd["work"]["at"] = now - 700; d["work"]["backoff_until"] = now + 1200'
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
+chk "the app, waiting after HTTP 429: the last numbers and the reason" '[[ "$out" == *"work"*"5h=23%/"*"7d=88%/"*"[HTTP 429, will ask again later]"* ]]'
+out="$(AI_USAGE_LANG=en claude-usage work 2>&1)"
+chk "the commands: the same, and nothing is sent" '[[ "$out" == *"work"*"77%"*"12%"*"(11 min old: HTTP 429, will ask again later)"* && "$(sent)" == 1 ]]'
+# The native login's token has expired. Only Claude Code renews it: neither program sends it anywhere.
+security add-generic-password -U -s "Claude Code-credentials" -a test -w "{\"claudeAiOauth\":{\"accessToken\":\"sk-ant-oat01-FAKENATIVE\",\"refreshToken\":\"x\",\"expiresAt\":$(( (NOW - 3600) * 1000 ))}}"
+edit 'd["personal"] = {"at": now - 7200, "r": {"h5": {"pct": 30, "resetsAt": int(now) + 3600}, "d7": {"pct": 40, "resetsAt": int(now) + 90000}}}'
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
+chk "the app, expired native login: the last numbers and how to renew it" '[[ "$out" == *"personal"*"5h=70%/"*"7d=60%/"*"[login token expired; run claude-as personal once to renew it]"* ]]'
+out="$(AI_USAGE_LANG=en claude-usage personal 2>&1)"
+chk "the commands: the same, and nothing is sent" '[[ "$out" == *"personal"*"30%"*"40%"*"(120 min old: login token expired; run claude-as personal once to renew it)"* && "$(sent)" == 1 ]]'
+out="$(AI_USAGE_LANG=en ai-usage 2>&1)"
+chk "ai-usage shows all three" '[[ "$out" == *"personal"*"login token expired; run claude-as personal once to renew it"* && "$out" == *"work"*"HTTP 429, will ask again later"* && "$out" == *"team"*"no 5-hour limit"* && "$(sent)" == 1 ]]'
+chk "the login in the Keychain was only read" '[[ "$(secret "Claude Code-credentials")" == *"sk-ant-oat01-FAKENATIVE"*"\"refreshToken\":\"x\""* ]]'
+# Versions before this one tried the expired token every 15 minutes and were told HTTP 429 each time, so a
+# wait is usually pending as well. "Expired" is the reason to show: it is the one the user can act on.
+edit 'd["personal"]["backoff_until"] = now + 1200'
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1 | grep " personal ")"
+chk "the app, expired and waiting after a 429: the reason shown is the expired token" '[[ "$out" == *"5h=70%/"*"[login token expired; run claude-as personal once to renew it]"* && "$out" != *429* ]]'
+out="$(AI_USAGE_LANG=en claude-usage personal 2>&1 | grep " personal ")"
+chk "the commands: the same" '[[ "$out" == *"login token expired; run claude-as personal once to renew it"* && "$out" != *429* && "$(sent)" == 1 ]]'
+security delete-generic-password -s "Claude Code-credentials" >/dev/null 2>&1
+edit 'del d["personal"]'
+# "allowed_warning" means close to a limit and still usable: numbers as usual, and still in the running.
+edit 'd["near"] = {"at": now, "r": {"h5": {"pct": 20, "resetsAt": int(now) + 7200}, "d7": {"pct": 88, "resetsAt": int(now) + 3600}, "status": "allowed_warning", "no5h": False}}'
+echo sk-ant-oat01-FAKENEAR | claude-usage --add near 2>/dev/null
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1 | grep " near ")"
+chk "the app shows an account with a warning like any other (it was shown as failed)" '[[ "$out" == *"5h=80%/"*"7d=12%/"* && "$out" != *"status"* ]]'
+out="$(claude-usage --pick near work 2>/dev/null)"
+chk "claude-auto can pick it (12% of the week left, reset in an hour)" '[[ "$out" == near ]]'
+edit 'd["near"]["r"]["status"] = "rejected"'
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1 | grep " near ")"; pick="$(claude-usage --pick near work 2>/dev/null)"
+chk "a rejected account is still reported as that, and not picked" '[[ "$out" == *"status rejected"* && "$pick" != near && "$(sent)" == 1 ]]'
+edit 'del d["near"]'
+security delete-generic-password -s claude-token-near >/dev/null 2>&1
+# While an account is in use only the status line feeds its entry, and that data cannot say whether the plan
+# has a 5-hour limit. Whoever reads such an entry asks once; when that fails, the fresh numbers are shown as
+# they are and nobody asks again for an hour.
+edit 'd["team"] = {"at": now, "r": {"d7": {"pct": 75, "resetsAt": int(now) + 90000}}}'
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1 | grep " team ")"; asked1="$(j "$K" "d[\"team\"][\"asked5h\"]")"
+chk "the app (offline) could not ask about the plan: fresh numbers, no error, and a note of when it tried" '[[ "$out" == *"5h=100%/- 7d=25%/"* && "$out" != *HTTP* && "$asked1" == [0-9]* ]]'
+"$BIN" --dump >/dev/null 2>&1
+out="$(AI_USAGE_LANG=en claude-usage team 2>&1)"
+chk "neither the app nor the commands try again within the hour" '[[ "$(j "$K" "d[\"team\"][\"asked5h\"]")" == "$asked1" && "$(sent)" == 1 && "$out" != *"no 5-hour limit"* ]]'
+edit 'd["team"]["asked5h"] = now - 3700'
+out="$(AI_USAGE_LANG=en claude-usage team 2>&1)"
+chk "an hour later the commands ask, and the answer is stored" '[[ "$out" == *"team"*"no 5-hour limit"* && "$(sent)" == 2 && "$(j "$K" "d[\"team\"][\"r\"][\"no5h\"]")" == True ]]'
+echo '{"rate_limits":{"seven_day":{"used_percentage":76,"resets_at":'$((NOW+90000))'}}}' | AI_USAGE_ACCOUNT=team ai-usage statusline >/dev/null
+out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
+chk "the status line keeps the answer, and the app reads it (no 5-hour limit, 24% of the week left)" '[[ "$out" == *"team"*"5h=none 7d=24%/"* && "$(sent)" == 2 ]]'
+
 echo "== Antigravity: both programs write and read the account records"
 # ~/.gemini/agy-accounts/<name>.json is written by whichever program asked agy last, and read by both.
 tok() { printf 'x:%s' "$(printf '{"id_token_email":"%s"}' "$1" | base64 | tr -d '\n')"; }
