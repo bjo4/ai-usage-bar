@@ -6,6 +6,7 @@ import json, os, re, subprocess, sys, time
 import pytest
 
 from conftest import FAKEBIN, HOME, ROOT
+from test_agy_tokens import conv as agy_conv, gen as agy_request, log as agy_log
 
 CJK = re.compile(r"[　-〿㐀-鿿＀-￯]")
 NOW = int(time.time())
@@ -41,7 +42,8 @@ COMMANDS = [
     (["ai-usage", "tokens"], "", True), (["ai-usage", "tokens", "--daily", "--all"], "", True),
     (["ai-usage", "tokens", "--account", "nobody"], "", True), (["ai-usage", "tokens", "--json"], "", False),
     (["ai-usage", "tokens", "--csv"], "", False), (["ai-usage", "tokens", "--days", "0"], "", True),
-    (["ai-usage", "tokens", "--tool", "agy"], "", True), (["ai-usage", "tokens", "--days"], "", True),
+    (["ai-usage", "tokens", "--tool", "agy"], "", True), (["ai-usage", "tokens", "--tool", "nope"], "", True),
+    (["ai-usage", "tokens", "--days"], "", True),
     (["ai-usage", "tokens", "--bogus"], "", True),
 ]
 
@@ -78,6 +80,9 @@ def sandbox(fake_curl):
         for i, (model, speed) in enumerate((("claude-opus-5-5", "fast"), ("some-new-model", "standard"))):
             f.write(json.dumps({"type": "assistant", "timestamp": stamp, "message": {"id": f"m{i}", "model": model, "usage": {
                 "input_tokens": 1200, "output_tokens": 3400000, "cache_read_input_tokens": 5600, "speed": speed}}}) + "\n")
+    # the same for Antigravity: a login nobody saved, and a request from before its logs begin
+    agy_log(time.strftime("%Y%m%d_%H%M%S", time.localtime(NOW - 3000)), "one@example.com")
+    agy_conv("c1", [agy_request("r0", out=5), agy_request("r1", "gemini-4-argon-trial", 1, out=5)], {0: NOW - 3600, 1: NOW - 600})
     env = dict(os.environ, PATH=FAKEBIN + os.pathsep + os.environ["PATH"], FAKE_CURL_DIR=str(fake_curl),
                FAKE_AGY_DIR=str(fake_curl), NO_COLOR="1", AI_USAGE_ACCOUNT="personal")
     env.pop("AI_USAGE_NO_UPDATE_CHECK", None)

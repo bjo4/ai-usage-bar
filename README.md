@@ -23,7 +23,10 @@ conversation.
   how much of the window has passed; the bar turns orange when quota is being used faster than time passes.
 - Marks the account "in use" and the "suggested" one (same scoring as `*-auto`). Hover over an account to
   open it in a terminal.
-- Does not need the commands: it reads the Keychain and `auth.json` itself. "Open at login" is in the gear
+- The last row of the panel is token usage: what today's and the last 7 days' usage would cost at API
+  prices. Click it for today / 7 days / 30 days per tool and account, and click an account for its models.
+- The limits do not need the commands: the app reads the Keychain and `auth.json` itself. The token row is
+  worked out by the `ai-usage` command, so it needs the commands installed. "Open at login" is in the gear
   menu.
 
 **Commands (zsh, bash, fish)**
@@ -176,8 +179,8 @@ Top-level keys (next to `claude` and `codex`):
 
 - `lang`: `"zh"` or `"en"`, the interface language (see [Language](#language))
 - `update_check`: `false` stops the automatic check for new versions
-- `token_log`: `false` stops recording token usage in the background; `prices` adds or changes the API price of
-  a model (see Token log under [In the terminal](#in-the-terminal))
+- `token_log`: `false` stops recording token usage in the background and hides the token row in the menu bar
+  app; `prices` adds or changes the API price of a model (see Token log under [In the terminal](#in-the-terminal))
 - `auto`: how `ai-auto` chooses (see [Across tools](#across-tools-ai-auto)); by default every installed tool
   takes part with no extra weight
 
@@ -267,7 +270,8 @@ ai-usage log --csv > usage.csv     # export for a spreadsheet
 **Token log**
 
 `ai-usage tokens` shows how many tokens each account and each model used, and what that would cost at API
-prices (Claude Code and Codex; Antigravity is not covered yet).
+prices (Claude Code, Codex and, experimentally, Antigravity). The menu bar app shows it at the bottom of its
+panel.
 
 ```
 Token usage · last 7 days
@@ -286,19 +290,20 @@ Total                                 4,268   1.2M        17.7M      874.3M    4
 ```zsh
 ai-usage tokens                       # the last 7 days: tool → account → model
 ai-usage tokens --daily --days 30     # one row per day
-ai-usage tokens --all --tool claude --account work
+ai-usage tokens --all --tool claude --account work    # --tool: claude, codex or agy
 ai-usage tokens --model opus          # only models whose name contains "opus"
 ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--json for JSON)
 ```
 
-- **Where the numbers come from.** Claude Code and Codex write the token counts of every request into their
-  own session files on this computer (`~/.claude/projects`, `~/.codex/sessions`). Only the model name and the
-  counts are read, not the conversation, and nothing is sent anywhere. The sums per day are kept in
-  `~/.local/state/ai-usage/tokens.db`.
+- **Where the numbers come from.** The tools write the token counts of every request into their own session
+  files on this computer (`~/.claude/projects`, `~/.codex/sessions`,
+  `~/.gemini/antigravity-cli/conversations`). Only the model name and the counts are read, not the
+  conversation, and nothing is sent anywhere. The sums per day are kept in `~/.local/state/ai-usage/tokens.db`.
 - **Kept up to date in the background.** The tools delete old session files themselves (Claude Code after 30
   days by default), so new usage is read at most every 5 minutes whenever the status line refreshes, a tool is
-  opened with `claude-as` and the other launchers, or `ai-usage` runs. What was recorded stays after the
-  session files are gone. The first run takes in everything the session files still hold.
+  opened with `claude-as` and the other launchers, or `ai-usage` runs, and every 10 minutes while the menu bar
+  app is open. What was recorded stays after the session files are gone. The first run takes in everything
+  the session files still hold.
 - **Every request is counted once**, although the session files repeat it (one line per part of an answer,
   copies in subagent files and in resumed conversations).
 - **Columns.** input = input that was not read from the cache; cache write / cache read = prompt caching;
@@ -316,9 +321,24 @@ ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--js
   line (`ai-usage statusline --install`) and each Codex account's `auth.json`. Usage that cannot be matched
   is listed as `unknown`. A Claude conversation continued with another account (`claude-alt -c`) is split
   between the two; a Codex session counts for the account that started it.
+- **Antigravity (experimental).** The format of its conversation files is not documented; how to read them
+  was worked out from the data, so a new version of Antigravity may stop this working (anything that cannot be
+  read is skipped, never guessed). The files are opened read-only and without a lock, so a running agy is never
+  held up. What differs from the other two tools:
+  - The conversation files do not name the account. It is worked out from the log of each run of agy (who was
+    signed in at that time). agy keeps those logs only for a while, so older usage is listed as `unknown`.
+    Only a hash of the address is stored, not the address.
+  - Cache-write tokens are not recorded, so the amount for Claude models used through it is on the low side.
+  - Model names carry the thinking effort (`claude-sonnet-5-5-high`) and are priced as the model without it.
+    Names that are on no public price list (trial models, for example) get no price; add one under `"prices"`.
+- **Menu bar app.** The last row of the panel shows the amount for today and the last 7 days; clicking it
+  shows today / 7 days / 30 days per tool, account and model. The app does not read session files itself: it
+  runs `ai-usage tokens --days 30 --json` (when it starts and every 10 minutes), so it needs the command
+  (1.7.0 or newer, in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`); without it the row says so.
+  Running only the app keeps the log up to date as well.
 - **Turning it off.** `"token_log": false` at the top level of the config file, or `AI_USAGE_NO_TOKEN_LOG=1`,
-  stops the background reading. `ai-usage tokens` still reads the session files when you run it.
-- The menu bar app does not show tokens yet, and running only the app does not record them.
+  stops the background reading and hides the row in the menu bar app. `ai-usage tokens` still reads the
+  session files when you run it.
 
 **tmux / Starship / p10k**
 

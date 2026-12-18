@@ -1,5 +1,6 @@
 // 抓用量：直接讀 Keychain / auth.json，用 curl 查 API（走系統憑證庫，公司內部 CA 也能用）。
-// 不依賴任何 CLI 腳本；Claude 的快取檔、agy 的用量記錄與 CLI（claude-usage / agy-account）格式相同、可共用。
+// 額度不依賴任何 CLI 腳本；Claude 的快取檔、agy 的用量記錄與 CLI（claude-usage / agy-account）格式相同、可共用。
+// （token 用量是另一回事：那一塊由 ai-usage 指令算，見 Tokens.swift。）
 // token 只經過 stdin 傳給 curl（-K -），不出現在指令列，也不寫進任何記錄（指令那邊的 common.curl 也是）。
 import Foundation
 
@@ -7,13 +8,15 @@ import Foundation
 
 struct RunResult { let out: Data; let err: String; let code: Int32 }
 
-/// 執行外部程式；輸出寫到暫存檔（避免孫程序佔住 pipe 卡死），逾時就結束。
-func run(_ path: String, _ args: [String], input: String? = nil, timeout: TimeInterval = 60) -> RunResult {
+/// 執行外部程式；輸出寫到暫存檔（避免孫程序佔住 pipe 卡死），逾時就結束。env = 另外加上的環境變數。
+func run(_ path: String, _ args: [String], input: String? = nil, timeout: TimeInterval = 60,
+         env extra: [String: String] = [:]) -> RunResult {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: path)
     p.arguments = args
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    for (k, v) in extra { env[k] = v }
     p.environment = env
     p.currentDirectoryURL = URL(fileURLWithPath: home)
     let tmp = FileManager.default.temporaryDirectory

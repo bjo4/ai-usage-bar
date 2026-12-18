@@ -313,10 +313,266 @@ struct UpdateBanner: View {
     }
 }
 
+// MARK: - Token 用量
+
+/// 可以點的一塊（不用 Button：--render 離屏繪製時按鈕畫不出來）
+extension View {
+    func tappable(_ action: @escaping () -> Void) -> some View {
+        contentShape(Rectangle()).onTapGesture(perform: action).accessibilityAddTraits(.isButton)
+    }
+}
+
+/// 面板最下面的一列：今天與最近 7 天的等同 API 價格，點了換到 token 用量那一頁
+struct TokenSummary: View {
+    let state: TokenState
+    let open: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        switch state {
+        case .off:
+            EmptyView()
+        case .loading:
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text(L("正在讀取 token 用量…", "Reading token usage…")).font(.system(size: 11))
+            }
+            .foregroundStyle(.secondary)
+        case .missing:
+            Label(L("安裝 ai-usage 指令後，這裡會顯示 token 用量", "Install the ai-usage command to see token usage here"),
+                  systemImage: "number")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .help(L("Homebrew：brew install bjo4/tap/ai-usage-bar；或 uv tool install ai-usage-bar",
+                        "Homebrew: brew install bjo4/tap/ai-usage-bar; or uv tool install ai-usage-bar"))
+        case .failed(let why):
+            Label(L("讀不到 token 用量：\(why)", "Token usage could not be read: \(why)"), systemImage: "exclamationmark.triangle")
+                .font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        case .ok(let d):
+            HStack(spacing: 6) {
+                Image(systemName: "number").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                Text(L("Token 用量", "Tokens")).font(.system(size: 13, weight: .bold))
+                Spacer(minLength: 4)
+                figure(L("今天", "today"), d.total(.today))
+                figure(L("7 天", "7 days"), d.total(.week)).padding(.leading, 6)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                    .padding(.leading, 2)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(hover ? 0.08 : 0.04)))
+            .onHover { hover = $0 }
+            .tappable(open)
+            .help(L("這些用量照公開 API 定價要多少錢（估算）。點一下看每個工具、帳號、模型",
+                    "What this usage would cost at the public API prices (an estimate). Click for each tool, account and model"))
+        }
+    }
+
+    private func figure(_ label: String, _ s: TokenSum) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            Text(money(s.requests == 0 ? 0 : s.cost))
+                .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+        }
+    }
+}
+
+/// token 用量表格的一行：左邊是名稱，右邊四欄（輸入、快取讀取、輸出、API 價格）
+struct TokenLine<Name: View>: View {
+    let cells: [String]
+    var weight: Font.Weight = .regular
+    var dim = false
+    @ViewBuilder let name: () -> Name
+    static var widths: [CGFloat] { [50, 54, 50, 64] }
+
+    init(_ s: TokenSum, weight: Font.Weight = .regular, dim: Bool = false, @ViewBuilder name: @escaping () -> Name) {
+        self.init(cells: [tokenCount(s.input + s.cacheWrite), tokenCount(s.cacheRead), tokenCount(s.output), money(s.cost)],
+                  weight: weight, dim: dim, name: name)
+    }
+
+    init(cells: [String], weight: Font.Weight = .regular, dim: Bool = false, @ViewBuilder name: @escaping () -> Name) {
+        self.cells = cells; self.weight = weight; self.dim = dim; self.name = name
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            name().frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Array(cells.enumerated()), id: \.offset) { i, c in
+                Text(c).font(.system(size: 10.5, weight: i == 3 ? (weight == .regular ? .medium : weight) : weight).monospacedDigit())
+                    .foregroundStyle(dim || (i < 3 && weight == .regular) ? .secondary : .primary)
+                    .lineLimit(1).frame(width: Self.widths[i], alignment: .trailing)
+            }
+        }
+    }
+}
+
+/// 一行的確切數字（滑鼠停在上面時顯示）
+func tokenDetail(_ s: TokenSum) -> String {
+    func n(_ v: Int) -> String { v.formatted(.number.locale(Locale(identifier: "en_US"))) }
+    return L("請求 \(n(s.requests))・輸入 \(n(s.input))・快取寫入 \(n(s.cacheWrite))・快取讀取 \(n(s.cacheRead))・輸出 \(n(s.output))",
+             "requests \(n(s.requests)) · input \(n(s.input)) · cache write \(n(s.cacheWrite)) · cache read \(n(s.cacheRead)) · output \(n(s.output))")
+}
+
+/// Token 用量那一頁：期間（今天 / 7 天 / 30 天）→ 合計 → 工具 → 帳號（點開看模型）
+struct TokenPage: View {
+    @Bindable var store: Store
+    let back: () -> Void
+    @State var span: TokenSpan = .week
+    @State var open: Set<String> = []          // 點開看模型的帳號："工具/帳號"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack {
+                Text(L("Token 用量", "Token usage")).font(.system(size: 15, weight: .bold))
+                HStack(spacing: 3) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                        Text(L("額度", "Limits")).font(.system(size: 12))
+                    }
+                    .foregroundStyle(.secondary).tappable(back).help(L("回到額度", "Back to the limits"))
+                    Spacer()
+                    if store.tokensLoading { ProgressView().controlSize(.mini) }
+                    else {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            .tappable { Task { await store.refreshTokens() } }.help(L("重新整理", "Refresh"))
+                    }
+                }
+            }
+            HStack(spacing: 2) {
+                ForEach(TokenSpan.allCases) { s in
+                    Text(s.title).font(.system(size: 11.5, weight: span == s ? .semibold : .regular))
+                        .foregroundStyle(span == s ? .primary : .secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(span == s ? Color.primary.opacity(0.13) : Color.clear))
+                        .tappable { span = s }
+                }
+            }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+            switch store.tokens {
+            case .ok(let d): content(d)
+            case .loading:
+                HStack { ProgressView().controlSize(.small); Text(L("讀取中…", "Loading…")).font(.caption).foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity, minHeight: 40)
+            default: TokenSummary(state: store.tokens, open: {})
+            }
+        }
+        .task { await store.refreshTokensIfOld() }
+    }
+
+    @ViewBuilder private func content(_ d: TokenData) -> some View {
+        let total = d.total(span), groups = d.groups(span)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(money(total.requests == 0 ? 0 : total.cost))
+                    .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                Text(L("照 API 定價", "at API prices")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Spacer()
+                Text(L("\(total.requests.formatted()) 次請求", "\(total.requests.formatted()) requests"))
+                    .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 14) {
+                stat(L("輸入", "input"), total.input + total.cacheWrite)
+                stat(L("快取讀取", "cache read"), total.cacheRead)
+                stat(L("輸出", "output"), total.output)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .help(tokenDetail(total))
+        if groups.isEmpty {
+            Text(L("這段期間沒有記錄。", "No usage recorded in this period."))
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 30)
+        } else {
+            TokenLine(cells: [L("輸入", "input"), L("快取", "cached"), L("輸出", "output"), L("API 價格", "API price")], dim: true) {
+                Text("")                               // 佔住名稱那一欄，四個標題才會對齊下面的數字
+            }
+            ForEach(groups) { g in
+                VStack(alignment: .leading, spacing: 4) {
+                    TokenLine(g.sum, weight: .bold) {
+                        HStack(spacing: 5) {
+                            Group {
+                                if let img = logo(g.tool.logo + "-color") {
+                                    Image(nsImage: img).resizable().interpolation(.high).frame(width: 14, height: 14)
+                                } else {
+                                    Image(systemName: g.tool.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(g.tool.tint)
+                                }
+                            }
+                            .frame(width: 16, height: 16)
+                            Text(g.tool.rawValue).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
+                            if g.tool == .agy { Badge(text: L("試驗", "beta"), color: .secondary) }
+                        }
+                    }
+                    .help(tokenDetail(g.sum))
+                    ForEach(g.accounts) { a in
+                        let key = g.id + "/" + a.id
+                        TokenLine(a.sum) {
+                            HStack(spacing: 4) {
+                                Image(systemName: open.contains(key) ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary).frame(width: 16)
+                                Text(a.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                        .tappable { if open.contains(key) { open.remove(key) } else { open.insert(key) } }
+                        .help(tokenDetail(a.sum))
+                        if open.contains(key) {
+                            ForEach(a.models) { m in
+                                TokenLine(m.sum, dim: true) {
+                                    Text(m.name).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle).padding(.leading, 20)
+                                }
+                                .help(m.name + "\n" + tokenDetail(m.sum))
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(L("金額是照 \(d.pricesAsOf) 的公開 API 定價估算的（美元）；訂閱方案不是這樣收費。",
+                   "Amounts are estimates from the public API price lists as of \(d.pricesAsOf) (USD); "
+                   + "a subscription is not billed this way."))
+            if total.unpriced {
+                Text(L("有些模型沒有價格（—），沒算進金額。", "Some models have no price (—) and are left out of the amount."))
+            }
+            if groups.contains(where: { $0.tool == .agy }) {
+                Text(L("Antigravity 為試驗性：讀它未公開格式的本機記錄，較早的用量認不出帳號。",
+                       "Antigravity is experimental: read from its undocumented local files; older usage cannot be put "
+                       + "under an account."))
+            }
+            Text(L("更多（每日、匯出）：在終端機執行 ai-usage tokens", "More (per day, export): run ai-usage tokens in Terminal"))
+        }
+        .font(.system(size: 9.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func stat(_ label: String, _ v: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
+            Text(tokenCount(v)).font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        }
+    }
+}
+
 struct Panel: View {
+    enum Page { case usage, tokens }
     @Bindable var store: Store
     @AppStorage("barMode") var barMode: BarMode = .rings
+    @State var page: Page = .usage             // 額度，或 token 用量那一頁
+    var open: Set<String> = []                 // token 用量那一頁一開始展開的帳號（--render 用）
     var body: some View {
+        if page == .tokens {
+            TokenPage(store: store, back: { page = .usage }, open: open)
+                .padding(14)
+                .frame(width: 380)
+        } else {
+            usage
+        }
+    }
+
+    private var usage: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(L("AI 用量", "AI Usage")).font(.system(size: 15, weight: .bold))
@@ -351,6 +607,7 @@ struct Panel: View {
                        "No Claude Code, Codex or Antigravity CLI login was found."))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            TokenSummary(state: store.tokens) { page = .tokens }
             Text(L("長條為已用 %、白線為時間進度（藍＝沒超前、橘＝用得比時間快）・選單列圓環為剩餘・「建議」與 *-auto 評分相同",
                    "Bars show % used; the white line is time elapsed (blue = on pace, orange = ahead of time) · "
                    + "menu bar rings show what is left · “suggested” is the account *-auto would pick"))

@@ -104,3 +104,71 @@ def test_every_built_in_price_is_complete():
             assert all(isinstance(row[k], (int, float)) and row[k] >= 0 for k in ("in", "cw", "cw1h", "cr", "out")), model
         assert p["cr"] <= p["in"] <= p["cw"] <= p["cw1h"], model
         assert p["in"] < p["out"], model
+
+
+# ---- Gemini (the models Antigravity runs on) and the names Antigravity gives its models ----
+C3 = {"in": M, "cr": M, "out": M}       # Antigravity reports input, cached input and output
+
+
+@pytest.mark.parametrize("model, inp, cached, out", [
+    ("gemini-4-carbon", 4, 0.20, 20),
+    ("gemini-4-neon", 3, 0.15, 15),
+    ("gemini-4-hydrogen", 1.50, 0.075, 7.50),
+    ("gemini-3.1-pro-preview", 2, 0.20, 12),
+    ("gemini-3.5-flash-lite", 0.30, 0.03, 2.50),
+    ("gemini-3.1-flash-lite", 0.25, 0.025, 1.50),
+    ("gemini-3-flash-preview", 0.50, 0.05, 3),
+    ("gemini-2.5-flash-lite", 0.10, 0.01, 0.40),
+])
+def test_gemini_prices(model, inp, cached, out):
+    assert prices.cost(model, "", {"in": M}) == pytest.approx(inp)
+    assert prices.cost(model, "", {"cr": M}) == pytest.approx(cached)
+    assert prices.cost(model, "", {"out": M}) == pytest.approx(out)
+
+
+def test_gemini_pro_costs_more_when_the_prompt_is_over_200k_tokens():
+    assert prices.long_over("gemini-3.1-pro-preview") == 200_000
+    assert prices.cost("gemini-3.1-pro-preview", "long", C3) == pytest.approx(4 + 0.40 + 18)
+    assert prices.long_over("gemini-4-neon") is None
+
+
+def test_a_price_that_changes_on_an_announced_day():
+    # Gemini 3.8 Flash and 3.6 Flash: one price through 2026-12-31, twice that from 2027-01-01
+    for model in ("gemini-3.8-flash", "gemini-3.6-flash"):
+        assert prices.cost(model, "", C3, day="2026-12-31") == pytest.approx(0.75 + 0.075 + 3.75)
+        assert prices.cost(model, "", C3, day="2027-01-01") == pytest.approx(1.50 + 0.15 + 7.50)
+        assert prices.cost(model, "", C3, day="2027-08-15") == pytest.approx(1.50 + 0.15 + 7.50)
+        assert prices.cost(model, "", C3) == pytest.approx(0.75 + 0.075 + 3.75)      # no day given: the first price
+    assert prices.cost("claude-opus-5-5", "", C3, day="2027-01-01") == pytest.approx(4 + 0.20 + 20)
+
+
+def test_antigravity_puts_the_thinking_effort_after_the_model_id():
+    t = prices.table()
+    assert prices.base("claude-sonnet-5-5-high", t) == "claude-sonnet-5-5"
+    assert prices.base("claude-opus-5-5-medium", t) == "claude-opus-5-5"
+    assert prices.base("claude-opus-4-6-thinking", t) == "claude-opus-4-6"
+    assert prices.base("gemini-4-neon", t) == "gemini-4-neon"
+    assert prices.cost(prices.base("claude-sonnet-5-5-high", t), "", C3, t) == pytest.approx(2 + 0.10 + 10)
+
+
+@pytest.mark.parametrize("model", ["gemini-4-hydrogen-tiered-high", "gemini-4-argon-trial", "gemini-3.7-flash",
+                                   "some-new-model-high", "claude-opus-5-7-high", "high", "", None])
+def test_a_name_that_is_not_a_priced_model_plus_an_effort_is_left_alone(model):
+    t = prices.table()
+    assert prices.base(model, t) == model
+    assert prices.cost(prices.base(model, t), "", C3, t) is None
+
+
+def test_a_price_given_for_the_full_name_wins_over_the_shorter_name():
+    write_config({"prices": {"claude-sonnet-5-5-high": {"in": 1, "out": 2}}})
+    t = prices.table()
+    assert prices.base("claude-sonnet-5-5-high", t) == "claude-sonnet-5-5-high"
+    assert prices.cost(prices.base("claude-sonnet-5-5-high", t), "", {"in": M, "out": M}, t) == pytest.approx(3)
+
+
+def test_a_price_that_changes_later_is_complete_too():
+    later = [p["then"] for p in prices.BUILT_IN.values() if p.get("then")]
+    assert later, "the Flash models carry their 2027 price"
+    for day, row in later:
+        assert day == "2027-01-01"
+        assert all(isinstance(row[k], (int, float)) and row[k] >= 0 for k in ("in", "cw", "cw1h", "cr", "out"))

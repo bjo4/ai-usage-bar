@@ -2,6 +2,7 @@
 # End to end: the token log. The real commands read made-up session files of Claude Code and Codex, count every
 # request once, and name the accounts in them through the native login, the usage query and the status line.
 # The status line and the launchers start the scan in the background; a rename carries the records along.
+# Antigravity's conversation files (SQLite + protobuf, built by tests/agy_files.py) are read the same way.
 . "$(dirname "$0")/lib.sh"
 sandbox_setup
 export TZ=UTC
@@ -64,8 +65,8 @@ chk "the table: total \$26.20, no unknown account → $(echo "$out" | grep 合�
 chk "nobody was asked again" '[[ "$(probes)" == 1 ]]'
 out="$(AI_USAGE_LANG=en ai-usage tokens --daily)"
 chk "in English, one row per day" '[[ "$(echo "$out" | grep Total | awk "{print \$NF}")" == "\$26.20" && "$out" == *"last 7 days"* && "$out" != *合計* ]]'
-out="$(ai-usage tokens --tool agy 2>&1)"; rc=$?
-chk "a tool without a token log is refused with the usage" '(( rc != 0 )) && [[ "$out" == *"用法：ai-usage tokens"* ]]'
+out="$(ai-usage tokens --tool nope 2>&1)"; rc=$?
+chk "a tool that does not exist is refused with the usage" '(( rc != 0 )) && [[ "$out" == *"用法：ai-usage tokens"*"claude|codex|agy"* ]]'
 
 echo "== the status line notes the session and starts a scan in the background"
 echo "sk-ant-oat01-FAKE-team-111" | claude-usage --add team 2>/dev/null
@@ -109,4 +110,43 @@ out="$(claude-usage --rename team crew 2>&1)"
 ai-usage tokens --json > "$OUT"
 got="$(rows)"
 chk "an account named through its session follows a rename as well → $got" '[[ "$got" == *"crew:claude-sonnet-5-5:1:2.00"* && "$got" != *team:* ]]'
+
+echo "== Antigravity (experimental): its conversation files, and the logs that tell who was signed in"
+agy_files() { python3 "$REPO/tests/agy_files.py" "$HOME" "$@"; }
+stamp() { python3 -c 'import sys, time; print(time.strftime("%Y%m%d_%H%M%S", time.gmtime(int(sys.argv[1]))))' "$1"; }
+agy_rows() {    # account:model:requests:cost of the Antigravity rows, on one line
+  j "$OUT" '" ".join("%s:%s:%d:%s" % (r["account"], r["model"], r["requests"], "none" if r["cost"] is None else "%.2f" % r["cost"]) for r in d["rows"])'
+}
+sum_of() { cat "$1" | cksum; }
+NOW="$(date +%s)"
+AGY_DB="$HOME/.gemini/antigravity-cli/conversations/c1.db"
+agy_files log "$(stamp $((NOW - 3000)))" one@example.com
+agy_files record home one@example.com
+agy_files conv c0 0 $((NOW - 3600)) r0:gemini-4-neon:0:0:1000000                       # before the first log
+agy_files conv c1 0 $((NOW - 600)) r1:gemini-4-neon:1000000:2000000:100000 r2:claude-sonnet-5-5-high:0:0:1000000 r3:gemini-4-argon-trial:0:0:5
+before="$(sum_of "$AGY_DB")"
+ai-usage tokens --tool agy --json > "$OUT"; rc=$?
+got="$(agy_rows)"
+chk "each request under whoever was signed in, at the API price → $got" '(( rc == 0 )) && [[ "$got" == *"home:claude-sonnet-5-5-high:1:10.00"* && "$got" == *"home:gemini-4-argon-trial:1:none"* && "$got" == *"home:gemini-4-neon:1:4.80"* ]]'
+chk "a request from before the first log has no account" '[[ "$got" == *"未知:gemini-4-neon:1:15.00"* ]]'
+chk "Antigravity's file is exactly as it was, and nothing was left next to it" '[[ "$(sum_of "$AGY_DB")" == "$before" && "$(ls "$HOME/.gemini/antigravity-cli/conversations" | tr "\n" " ")" == "c0.db c1.db " ]]'
+chk "neither the address nor any conversation text reached the database" '! grep -a -q -e "example.com" -e "SECRET" "$DB"'
+agy_files conv c1 3 $((NOW - 600)) r4:gemini-4-neon:0:0:1000000
+touch "$AGY_DB-journal"
+ai-usage tokens --tool agy --json > "$OUT"
+chk "a file Antigravity is writing is left alone → $(agy_rows)" '[[ "$(agy_rows)" == *"home:gemini-4-neon:1:4.80"* ]]'
+rm -f "${AGY_DB:?}-journal"
+ai-usage tokens --tool agy --json > "$OUT"
+chk "and read once it is saved: the new request is added, the old ones are not counted again → $(agy_rows)" '[[ "$(agy_rows)" == *"home:gemini-4-neon:2:19.80"* && "$(agy_rows)" == *"home:claude-sonnet-5-5-high:1:10.00"* ]]'
+out="$(ai-usage tokens --tool agy)"
+chk "the table has an Antigravity section and says the numbers are experimental" '[[ "$out" == *"Antigravity"*"claude-sonnet-5-5-high"* && "$out" == *"試驗性"* && "$(echo "$out" | grep 合計 | awk "{print \$NF}")" == "\$44.80" ]]'
+agy_files log "$(stamp $((NOW - 300)))" two@example.com
+agy_files conv c2 0 $((NOW - 60)) r5:gemini-4-neon:0:0:1000000
+ai-usage tokens --tool agy --json > "$OUT"
+got="$(agy_rows)"
+chk "after another address signs in, requests go to it; not saved under a name, it shows part of a hash → $got" '[[ "$got" == *"未知·"??????":gemini-4-neon:1:15.00"* && "$got" == *"home:gemini-4-neon:2:19.80"* ]]'
+agy_files record work two@example.com
+ai-usage tokens --tool agy --json > "$OUT"
+got="$(agy_rows)"
+chk "once that login is saved as an account, its requests carry the name → $got" '[[ "$got" == *"work:gemini-4-neon:1:15.00"* && "$got" != *"未知·"* ]]'
 finish

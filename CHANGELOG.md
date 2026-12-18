@@ -4,6 +4,20 @@ What changed in each release, newest first. Dates are YYYY-MM-DD. How to upgrade
 
 <!-- One line per item: GitHub shows line breaks inside release notes as they are, and scripts/release.sh copies the section of the version being released into the release notes. -->
 
+## 1.8.0 — 2026-12-18
+
+### Added
+- **Token log for Antigravity (experimental).** `ai-usage tokens` now includes Antigravity: requests, input, cached input and output per account and model, with the API price of the Gemini and Claude models it runs. `--tool agy` shows it alone.
+- **The menu bar app shows token usage.** The last row of the panel gives what today's and the last 7 days' usage would cost at API prices; clicking it opens a page with today / 7 days / 30 days per tool and account, and each account opens to its models.
+- API prices for the Gemini models on Google's price list, including the higher price of Gemini 3.1 Pro for prompts over 200,000 tokens and the new prices of Gemini 3.8 Flash and 3.6 Flash from 2027-01-01: usage is priced by the day it happened.
+
+### Notes
+- Antigravity's conversation files are in an undocumented format, so a new version of it may stop this working; what cannot be read is skipped. The files are opened read-only without a lock, and only token counts and model names are taken.
+- Antigravity does not say which account made a request. That is worked out from the log of each of its runs, which it keeps only for a while: older usage is listed as "unknown". Only a hash of the address is stored. Cache-write tokens are not recorded by it.
+- Model names from Antigravity carry the thinking effort (`claude-sonnet-5-5-high`) and are priced as the model without it. Models on no public price list (trial models, for example) have no price; `"prices"` in the config file adds one.
+- The app gets the numbers by running the `ai-usage` command (1.7.0 or newer), when it starts and every 10 minutes, so running only the app now keeps the token log up to date. Without the command the row says so. `"token_log": false` hides the row.
+- The panel is one row taller.
+
 ## 1.7.0 — 2026-12-18
 
 ### Added

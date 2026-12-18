@@ -2,7 +2,8 @@
 # End to end (macOS only): the menu bar app's binary against the same data the commands use.
 #   tests/e2e/app.sh <path to the AIUsage executable>
 # Checks that the app scores accounts exactly like the commands do, reads the cache the commands write,
-# and takes the same locks. The app runs inside the sandbox (CFFIXED_USER_HOME) and cannot go online
+# takes the same locks, and shows the token usage the ai-usage command counts. The app runs inside the
+# sandbox (CFFIXED_USER_HOME) and cannot go online
 # (requests are sent to a proxy address nobody listens on).
 . "$(dirname "$0")/lib.sh"
 [ "$OS" = Darwin ] || { echo "skip: the menu bar app is macOS only"; exit 0; }
@@ -196,5 +197,63 @@ agy-account switch personal >/dev/null 2>&1
 printf 'Gemini Models\tFive Hour Limit\t40%%\t%s\nGemini Models\tWeekly Limit\t90%%\t%s\n' "$(iso 2)" "$(iso 100)" > "$FAKE_AGY_DIR/usage.txt"
 out="$(AI_USAGE_LANG=en "$BIN" --dump 2>&1)"
 chk "after switching, the app shows personal live and work from the record the commands wrote" '[[ "$out" == *"▶ personal"*"Gemini5h=40%/"*"Gemini7d=90%/"* && "$out" == *"work  recorded "*"Gemini5h=100%/-"*"Gemini7d=70%/"* ]]'
+
+echo "== tokens: the app shows what the ai-usage command counts"
+# The app does not read session files itself: it runs `ai-usage tokens --days 30 --json` and adds up the rows.
+P="$HOME/.claude/projects/-work-app"; mkdir -p "$P"
+A1=aaaaaaaa-0000-4000-8000-000000000001; O1=0a0a0a0a-0000-4000-8000-000000000001
+echo "{\"oauthAccount\": {\"accountUuid\": \"$A1\", \"organizationUuid\": \"$O1\"}}" > "$HOME/.claude.json"
+msg() {         # message id, model, output tokens, how many days ago
+  python3 -c 'import json, sys, time
+t = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - int(sys.argv[4]) * 86400))
+print(json.dumps({"type": "assistant", "timestamp": t, "message": {"id": sys.argv[1], "model": sys.argv[2],
+                  "usage": {"input_tokens": 0, "output_tokens": int(sys.argv[3])}}}))' "$@"
+}
+# personal: Opus today ($20), 3 days ago ($10) and 40 days ago; Sonnet 10 days ago ($10); a model without a price today
+{ echo "{\"type\":\"session-owner\",\"accountUuid\":\"$A1\",\"organizationUuid\":\"$O1\",\"sessionId\":\"s1\"}"
+  msg m1 claude-opus-5-5 1000000 0; msg m2 claude-opus-5-5 500000 3; msg m3 claude-sonnet-5-5 1000000 10
+  msg m4 claude-opus-5-5 1000000 40; msg m5 some-new-model 7 0; } > "$P/s1.jsonl"
+msg m6 claude-opus-5-5 100000 0 > "$P/s2.jsonl"                                   # nobody knows whose: $2 today
+# Antigravity, signed in as personal@example.com (saved as "personal" above): Neon today ($15)
+python3 "$REPO/tests/agy_files.py" "$HOME" log "$(python3 -c 'import time; print(time.strftime("%Y%m%d_%H%M%S", time.localtime(time.time() - 3000)))')" personal@example.com
+python3 "$REPO/tests/agy_files.py" "$HOME" conv c1 0 $(( $(date +%s) - 600 )) r1:gemini-4-neon:0:0:1000000
+printf '#!/bin/sh\necho "$*" >> "%s/cli.log"\nexec "%s/ai-usage" "$@"\n' "$SBX" "$BIN_DIR" > "$SBX/cli"; chmod +x "$SBX/cli"
+printf '#!/bin/sh\necho "ai-usage: cannot open the token log" >&2\nexit 2\n' > "$SBX/broken-cli"; chmod +x "$SBX/broken-cli"
+# up to 1.6 there was no `tokens`: the command printed its help instead
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "ai-usage 1.6.0"; exit 0; }\necho "See the usage of every account at once"\nexit 2\n' > "$SBX/old-cli"; chmod +x "$SBX/old-cli"
+printf '#!/bin/sh\necho "this is not JSON"\n' > "$SBX/odd-cli"; chmod +x "$SBX/odd-cli"
+tok() {         # the token part of the app's dump: language, command to run (default: the real one, logged)
+  env -u AI_USAGE_NO_TOKEN_LOG AI_USAGE_LANG="${1:-en}" AI_USAGE_CLI="${2:-$SBX/cli}" "$BIN" --dump 2>&1 | sed -n '/^== Tokens/,$p'
+}
+cli_cost() {    # what the command itself says the last N days cost
+  ai-usage tokens --days "$1" --json | python3 -c 'import json, sys; print("$%.2f" % sum(r["cost"] or 0 for r in json.load(sys.stdin)["rows"]))'
+}
+out="$(AI_USAGE_CLI="$SBX/cli" "$BIN" --dump 2>&1)"
+chk "with the token log switched off (AI_USAGE_NO_TOKEN_LOG) the app does not run the command" '[[ "$out" == *"== Tokens: off"* && ! -e "$SBX/cli.log" ]]'
+out="$(tok en)"
+chk "the app ran: ai-usage tokens --days 30 --json" '[[ "$(cat "$SBX/cli.log")" == "tokens --days 30 --json" ]]'
+chk "today, 7 days and 30 days add up to what the command says → $(echo "$out" | grep -E "^ +(today|7d|30d) [$]" | tr -s " " | cut -d" " -f2-3 | tr "\n" " ")" \
+  '[[ "$out" == *" today \$37.00 "* && "$out" == *" 7d \$47.00 "* && "$out" == *" 30d \$57.00 "* && "$(cli_cost 1) $(cli_cost 7) $(cli_cost 30)" == "\$37.00 \$47.00 \$57.00" ]]'
+chk "tokens and requests are added up too (30 days: 6 requests, 3,600,007 output tokens)" '[[ "$(echo "$out" | grep "^ *30d \\$")" == *"requests=6 in=0 cached=0 out=3600007"* ]]'
+chk "a model without a price is left out of the amount and marked" '[[ "$(echo "$out" | grep "^ *today \\$")" == *"unpriced"* && "$(echo "$out" | grep "^ *30d Claude / personal / some-new-model ")" == *" - requests=1"* ]]'
+chk "per tool, account and model" '[[ "$out" == *" 30d Claude \$42.00 "* && "$out" == *" 30d Claude / personal \$40.00 "* && "$out" == *" 30d Claude / personal / claude-opus-5-5 \$30.00 "* && "$out" == *" 7d Claude / personal / claude-opus-5-5 \$30.00 "* && "$out" == *" today Claude / personal \$20.00 "* ]]'
+chk "Antigravity's usage is under the account that was signed in" '[[ "$out" == *" 30d Antigravity / personal \$15.00 "* && "$out" == *" 30d Antigravity / personal / gemini-4-neon \$15.00 "* ]]'
+chk "the account nobody knows is named in the app's language: English" '[[ "$out" == *" 30d Claude / unknown \$2.00 "* ]]'
+out="$(tok zh)"
+chk "…and Chinese" '[[ "$out" == *" 30d Claude / 未知 \$2.00 "* ]]'
+out="$(tok en /nonexistent/ai-usage)"
+chk "without the command the app says it is missing" '[[ "$out" == "== Tokens: the ai-usage command is not installed" ]]'
+out="$(tok zh /nonexistent/ai-usage)"
+chk "…in Chinese too" '[[ "$out" == "== Tokens: 沒有安裝 ai-usage 指令" ]]'
+out="$(env -u AI_USAGE_NO_TOKEN_LOG AI_USAGE_LANG=en AI_USAGE_CLI="$SBX/broken-cli" "$BIN" --dump 2>&1)"
+chk "a command that fails: the app gives its last words and still shows the accounts" '[[ "$out" == *"== Tokens: failed (ai-usage: cannot open the token log)"* && "$out" == *"== Claude"*"personal"* ]]'
+out="$(tok en "$SBX/old-cli")"
+chk "a command from before the token log: the app says which version it found and which it needs → $out" '[[ "$out" == "== Tokens: failed (the ai-usage command is version 1.6.0; token usage needs 1.7.0 or newer, please update it)" ]]'
+out="$(tok en "$SBX/odd-cli")"
+chk "an answer that is not JSON is a failure, not zero" '[[ "$out" == "== Tokens: failed ("*")" ]]'
+cp "$C" "$SBX/config.keep"; echo '{"token_log": false}' > "$C"; rm -f "${SBX:?}/cli.log"
+out="$(tok en)"
+chk "\"token_log\": false in the config file switches it off in the app as well" '[[ "$out" == "== Tokens: off" && ! -e "$SBX/cli.log" ]]'
+cp "$SBX/config.keep" "$C"
 chk "no temporary files left behind" '[[ -z "$(find "$HOME" -name "*.tmp")" ]]'
 finish

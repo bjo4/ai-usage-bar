@@ -39,11 +39,12 @@ statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來�
 目前帳號的名稱取自環境變數 AI_USAGE_ACCOUNT（claude / claude-as / claude-alt / claude-auto 會設定）；
 沒有這個變數（例如直接執行 claude 執行檔）時，名稱後面加「?」，只顯示、不寫快取和記錄。
 
-token 記錄（Claude Code、Codex；Antigravity 還沒有）讀的是這兩個工具存在這台電腦上的對話記錄
-（~/.claude/projects、~/.codex/sessions），只取模型名稱和 tokens 數字，按天加總存在
-~/.local/state/ai-usage/tokens.db；不讀對話內容、不連網。工具會自己清掉舊的對話記錄，所以狀態列、
-開啟工具、ai-usage 都會順便在背景讀一次（最多 5 分鐘一次）。等同 API 價格是照公開定價估算的，
-訂閱方案不是這樣收費。
+token 記錄（Claude Code、Codex、Antigravity）讀的是這些工具存在這台電腦上的對話記錄
+（~/.claude/projects、~/.codex/sessions、~/.gemini/antigravity-cli/conversations），只取模型名稱和 tokens 數字，
+按天加總存在 ~/.local/state/ai-usage/tokens.db；不讀對話內容、不連網。工具會自己清掉舊的對話記錄，所以狀態列、
+開啟工具、ai-usage、選單列 App 都會順便讀一次（背景最多 5 分鐘一次）。等同 API 價格是照公開定價估算的，
+訂閱方案不是這樣收費。Antigravity 是試驗性的：它的記錄格式沒有文件，帳號是從它每次執行的 log 回推的
+（它只留最近一段時間的 log，更早的用量列在「未知」），也沒有快取寫入的數字。
 
 設定檔 ~/.config/ai-usage/config.json 最上層可以加：
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
@@ -96,12 +97,14 @@ read from the cache. The current account's name comes from the environment varia
 claude / claude-as / claude-alt / claude-auto); without it (for example when the claude binary is run directly) the
 name is followed by "?" and nothing is written to the cache or the log.
 
-The token log (Claude Code and Codex; not Antigravity yet) is read from the session files those tools keep on this
-computer (~/.claude/projects, ~/.codex/sessions). Only model names and token counts are taken, added up per day in
-~/.local/state/ai-usage/tokens.db; the conversations themselves are not read and nothing goes online. The tools
-delete old session files themselves, so the status line, the launchers and ai-usage read them in the background
-(at most every 5 minutes). The API price is an estimate from the public price lists; a subscription is not billed
-this way.
+The token log (Claude Code, Codex and Antigravity) is read from the session files those tools keep on this
+computer (~/.claude/projects, ~/.codex/sessions, ~/.gemini/antigravity-cli/conversations). Only model names and
+token counts are taken, added up per day in ~/.local/state/ai-usage/tokens.db; the conversations themselves are not
+read and nothing goes online. The tools delete old session files themselves, so the status line, the launchers,
+ai-usage and the menu bar app read them as they go (in the background at most every 5 minutes). The API price is
+an estimate from the public price lists; a subscription is not billed this way. Antigravity is experimental: the
+format of its files is undocumented, the account is worked out from the log of each of its runs (it keeps those
+only for a while, so older usage is listed as "unknown"), and it records no cache-write tokens.
 
 Top-level keys you can add to ~/.config/ai-usage/config.json:
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }

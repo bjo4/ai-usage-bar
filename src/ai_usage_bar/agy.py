@@ -346,6 +346,9 @@ def usage_rows(ttl=LIVE):
     cur, _ = current(accounts)
     rows = []
     for n, e in accounts.items():
+        if e:                                 # token 記錄靠 email 認出那時登入的是哪個帳號（agy_tokens.py）
+            from . import agy_tokens, tokens
+            tokens.learn("agy", "e:" + agy_tokens.who(e), n)
         d = _recorded(n)
         if n == cur and not (d and d.get("at") and 0 <= time.time() - d["at"] < ttl):
             d = record(n, e) or d

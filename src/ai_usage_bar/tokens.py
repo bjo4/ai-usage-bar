@@ -1,8 +1,9 @@
-"""Token 記錄：Claude Code、Codex 每次請求用了哪個模型、多少 tokens（ai-usage tokens）。
+"""Token 記錄：Claude Code、Codex、Antigravity 每次請求用了哪個模型、多少 tokens（ai-usage tokens）。
 
-資料來源是這兩個工具自己寫在本機的對話記錄，這裡只讀其中的用量數字，不讀對話內容、不連網：
+資料來源是這些工具自己寫在本機的對話記錄，這裡只讀其中的用量數字，不讀對話內容、不連網：
 - Claude Code：~/.claude/projects/**/*.jsonl，每則回應的 message.usage
 - Codex：~/.codex/sessions/**/*.jsonl 的 token_usage_record（舊版沒有這種行，改用 token_count 的累計值相減）
+- Antigravity（試驗性）：~/.gemini/antigravity-cli/conversations/*.db，格式與帳號的認法見 agy_tokens.py
 這些記錄會被工具自己清掉（Claude Code 預設留 30 天），所以每次掃描把數字加進
 ~/.local/state/ai-usage/tokens.db：按「日、工具、帳號、模型」加總，長期保存。
 
@@ -27,7 +28,8 @@ STAMP = f"{CACHE_DIR}/token-scan"               # 上次在背景掃描的時間
 EVERY = 300                                     # 背景掃描最多多久一次（秒）
 ASK_EVERY = 86400                               # 對不上名稱的 Claude 帳號，多久才再問一次
 CODEX_ACCOUNTS = f"{HOME}/.codex-accounts"
-TOOLS = (("claude", "Claude Code"), ("codex", "Codex"))
+TOOLS = (("claude", "Claude Code"), ("codex", "Codex"), ("agy", "Antigravity"))
+AGY_LOGINS = "agy:logins"                       # meta 表：Antigravity 什麼時候換成誰登入（agy_tokens.logins 的 state）
 COUNTS = ("n", "in", "cw", "cw1h", "cr", "out", "ws")      # 請求數、輸入、快取寫入（短 / 長）、快取讀取、輸出、網頁搜尋
 EXPORT = ("requests", "input", "cache_write", "cache_write_1h", "cache_read", "output", "web_searches")
 
@@ -105,6 +107,7 @@ class _Scan:
         self.requests = 0
         self.sessions = _sessions()
         self.owners = {}           # Claude 對話 ID → [[開始時間, 帳號 ID], …]（主對話檔的擁有者，依時間）
+        self.agy_logins = {}       # Antigravity：什麼時候換成誰登入
 
     def new(self, tool, rid):
         """這個請求以前沒算過 → True（同時記下來）。"""
@@ -253,6 +256,18 @@ class _Scan:
                    (max(0, inp - cached - written), written, 0, cached, out, 0))
 
 
+def _agy(s, mod, reqs, saved):
+    """Antigravity：一個對話檔裡這次讀到的請求（agy_tokens.read）。沒有時間的用前一個請求的時間，
+    再沒有就用檔案存檔的時間 saved。agy 不回報快取寫入。"""
+    t = None
+    for r in reqs:
+        t = r["t"] if r["t"] is not None else saved if t is None else t
+        key = (_day(t), "agy", mod.account(s.agy_logins, t), r["model"],
+               "long" if _long(prices.base(r["model"]), r["in"] + r["cr"]) else "")
+        if s.new("agy", r["rid"]):
+            s.count(*key, (r["in"], 0, 0, r["cr"], r["out"], 0))
+
+
 def _claude_files():
     """[(路徑, "main" / "sub", 對話 ID)]，主對話排前面（subagent 要用它的擁有者）。"""
     out = []
@@ -319,7 +334,19 @@ def scan(wait=True):
         s = _Scan(db)
         known = {r[0]: r for r in db.execute("SELECT path, ino, size, mtime, pos, state FROM files")}
         read = 0
-        listed = _claude_files() + _codex_files()
+        from . import agy_tokens
+        agy_files = agy_tokens.files()
+        if agy_files:                                  # 誰在什麼時候登入：agy 會刪舊的 log，所以每次掃描都接著讀
+            try:
+                row = db.execute("SELECT v FROM meta WHERE k = ?", (AGY_LOGINS,)).fetchone()
+                s.agy_logins = json.loads(row[0]) if row else {}
+            except (ValueError, TypeError):
+                pass
+            if not isinstance(s.agy_logins, dict):
+                s.agy_logins = {}
+            if agy_tokens.logins(s.agy_logins):
+                db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (AGY_LOGINS, json.dumps(s.agy_logins)))
+        listed = _claude_files() + _codex_files() + agy_files
         for path, kind, sid in listed:
             try:
                 info = os.stat(path)
@@ -330,6 +357,21 @@ def scan(wait=True):
             if kind == "main":
                 s.owners[sid] = st.get("owners") or []
             if old and (old[1], old[2], old[3]) == (info.st_ino, info.st_size, info.st_mtime_ns):
+                continue
+            if kind == "agy":
+                st = st if old and old[1] == info.st_ino else {}
+                try:
+                    got = agy_tokens.read(path, st.get("idx"))
+                    if got is None:                    # agy 正在寫這個檔：下次再讀
+                        continue
+                    _agy(s, agy_tokens, got[0], info.st_mtime)
+                except Exception:                      # 沒有文件的格式：這個檔讀不了，不能拖累其他工具的記錄
+                    continue
+                if got[1] is not None:
+                    st["idx"] = got[1]
+                read += 1
+                db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?)",
+                           (path, info.st_ino, info.st_size, info.st_mtime_ns, 0, json.dumps(st)))
                 continue
             pos = old[4] if old and old[1] == info.st_ino and info.st_size >= old[4] else 0
             if not pos:
@@ -375,6 +417,7 @@ def scan(wait=True):
 #           o:<組織>        查用量時 API 回應標頭帶的組織 ID（claude.probe 記下）；同組織有兩個帳號就不能用
 #           s:<帳號/組織>   狀態列說「這個對話是某某帳號」，而那個對話的記錄從頭到尾只有這一個擁有者
 #   Codex   u:<帳號/使用者>、w:<帳號>   各帳號 auth.json 裡的 ID（w: 給沒有使用者 ID 的記錄，同樣要唯一才用）
+#   Agy     e:<email 的雜湊>        存過的帳號（agy_tokens.names；指令列出帳號時也會記，見 agy.usage_rows）
 def _put(db, tool, key, name, t=None):
     if key[2:].strip("/") and name:
         db.execute("INSERT OR REPLACE INTO ids VALUES (?, ?, ?, ?)", (tool, key, name, int(t or time.time())))
@@ -428,6 +471,9 @@ def _learn_all(db, s):
             user = None
         if isinstance(user, str) and user:
             _put(db, "codex", f"u:{acct}/{user}", name)
+    from . import agy_tokens
+    for who, name in agy_tokens.names().items():                                # Antigravity 存過的帳號
+        _put(db, "agy", "e:" + who, name)
 
 
 def _ids(db):
@@ -444,6 +490,8 @@ def _name(tool, ident, ids):
     a, _, b = ident.partition("/")
     if tool == "claude":
         tries = (("a:" + ident, False), ("o:" + b, True), ("s:" + ident, False))
+    elif tool == "agy":
+        tries = (("e:" + ident, False),)
     else:
         tries = (("u:" + ident, False), ("w:" + a, True))
     for key, unique in tries:
@@ -599,7 +647,8 @@ def rows(since=None, until=None):
         r = {"day": day, "tool": tool, "id": ident, "account": name or _unknown(ident), "known": bool(name),
              "model": model, "variant": variant}
         r.update(zip(COUNTS, c))
-        r["cost"] = prices.cost(model, variant, r, table)
+        # Antigravity 的模型名稱後面接著思考強度（claude-sonnet-5-5-high）：照沒有強度的那個模型計價
+        r["cost"] = prices.cost(prices.base(model, table) if tool == "agy" else model, variant, r, table, day)
         out.append(r)
     return out
 
@@ -624,9 +673,9 @@ def _group(rs, key):
 
 
 # ---- ai-usage tokens -----------------------------------------------------------
-USAGE = tr("用法：ai-usage tokens [--days N | --all] [--daily] [--tool claude|codex] [--account 名稱] [--model 字串]\n"
+USAGE = tr("用法：ai-usage tokens [--days N | --all] [--daily] [--tool claude|codex|agy] [--account 名稱] [--model 字串]\n"
            "                       [--json | --csv] [--path]",
-           "Usage: ai-usage tokens [--days N | --all] [--daily] [--tool claude|codex] [--account NAME] [--model TEXT]\n"
+           "Usage: ai-usage tokens [--days N | --all] [--daily] [--tool claude|codex|agy] [--account NAME] [--model TEXT]\n"
            "                       [--json | --csv] [--path]")
 COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 DIM, BOLD = "2", "1"
@@ -673,9 +722,8 @@ def _args(argv):
             bad(tr(f"看不懂的參數：{a}", f"Unknown argument: {a}"))
     if not o["days"].isdigit() or int(o["days"]) < 1:
         bad(tr("--days 要接天數（1 以上的整數）", "--days takes a number of days (a whole number, 1 or more)"))
-    if o["tool"] not in (None, "claude", "codex"):
-        bad(tr("--tool 只能是 claude 或 codex（Antigravity 還沒有 token 記錄）",
-               "--tool is claude or codex (there is no token log for Antigravity yet)"))
+    if o["tool"] not in (None, *(t for t, _ in TOOLS)):
+        bad(tr("--tool 只能是 claude、codex 或 agy", "--tool is claude, codex or agy"))
     return o
 
 
@@ -774,9 +822,9 @@ def main(argv):
     print(_paint(BOLD, tr("Token 用量", "Token usage")) + _paint(DIM, f" · {span}" + (tr("（每日）", " (per day)") if o.get("daily") else "")))
     if not got:
         if nothing and o.get("all"):
-            return print(tr("還沒有記錄。用過 Claude Code 或 Codex 之後就會有（讀的是它們存在這台電腦上的對話記錄）。",
-                            "No records yet. They appear once Claude Code or Codex has been used (they are read from "
-                            "the session files those tools keep on this computer)."))
+            return print(tr("還沒有記錄。用過 Claude Code、Codex 或 Antigravity 之後就會有（讀的是它們存在這台電腦上的對話記錄）。",
+                            "No records yet. They appear once Claude Code, Codex or Antigravity has been used (they are "
+                            "read from the session files those tools keep on this computer)."))
         return print(tr("這段期間沒有記錄。全部期間：ai-usage tokens --all", "No records in this period. Everything: ai-usage tokens --all")
                      if nothing else tr("沒有記錄符合這些條件。", "No records match these filters."))
     print("\n".join(_by_day(got) if o.get("daily") else _by_account(got)))
@@ -787,11 +835,29 @@ def main(argv):
     if free:
         notes.append(tr("沒有價格的模型（不算進金額）： ", "Models without a price (left out of the amount): ") + ", ".join(free)
                      + tr("  可以在設定檔的 \"prices\" 補上，見 ai-usage --help", "  - add them under \"prices\" in the config file, see ai-usage --help"))
-    if any(not r["known"] and r["id"] for r in got):
+    agy = [r for r in got if r["tool"] == "agy"]
+    rest = [r for r in got if r["tool"] != "agy"]      # 最後兩則說的是 Claude Code 與 Codex；Antigravity 的另外說
+    if agy:
+        notes.append(tr("Antigravity（試驗性）：讀的是它存在這台電腦上、沒有文件說明的記錄，它改版後可能讀不到。"
+                        "它沒有記下快取寫入的 tokens，所以透過它用 Claude 模型的金額偏低。",
+                        "Antigravity (experimental): read from the files it keeps on this computer in an undocumented "
+                        "format, so a new version of it may stop this working. It does not record cache-write tokens, "
+                        "so the amount for Claude models used through it is on the low side."))
+    if any(not r["known"] and r["id"] for r in agy):
+        notes.append(tr("Antigravity 的「未知·xxxxxx」：那時登入的不是現在存著的帳號。存過、且查過一次用量就對得上：agy-usage",
+                        "Antigravity \"unknown·xxxxxx\": the login of that time is none of the saved accounts. A saved "
+                        "account is matched once its usage has been listed: agy-usage"))
+    if any(not r["known"] and not r["id"] for r in agy):
+        notes.append(tr("Antigravity 的「未知」：它的對話記錄沒有寫帳號，是從它每次執行的 log 回推的；它只留最近一段時間的 log，"
+                        "更早的用量認不出是哪個帳號。",
+                        "Antigravity \"unknown\": its conversation files do not name the account; that is worked out from "
+                        "the log of each of its runs, and it keeps those only for a while, so older usage cannot be "
+                        "put under an account."))
+    if any(not r["known"] and r["id"] for r in rest):
         notes.append(tr("「未知·xxxxxx」：記錄裡的帳號對不上現在的帳號名稱（例如已經移除的帳號）。Claude 的帳號查過一次用量就對得上：ai-usage --fresh",
                         "\"unknown·xxxxxx\": the account in the records matches none of the current account names (a removed "
                         "account, for example). Claude accounts are matched once their usage has been queried: ai-usage --fresh"))
-    if any(not r["known"] and not r["id"] for r in got):
+    if any(not r["known"] and not r["id"] for r in rest):
         notes.append(tr("「未知」：這些對話的記錄沒有寫是哪個帳號。Claude Code 裝了狀態列（ai-usage statusline --install）"
                         "並用 claude-as 等指令開啟，之後的對話就認得出來。",
                         "\"unknown\": the session files do not say which account made these requests. With the status line "

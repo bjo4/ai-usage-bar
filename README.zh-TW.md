@@ -18,7 +18,10 @@
 - 每個工具一個 logo，外圈是目前帳號的剩餘額度（5 小時與 7 天較少者）
 - 點開面板：每個帳號的 5 小時／7 天已用 %、距重置時間；白線標出窗口時間進度，用得比時間快會變橘色
 - 標出「使用中」與「建議」帳號（與 `*-auto` 相同評分）；滑鼠移到帳號上可直接在終端機開啟
-- 不需要安裝指令，App 自己讀 Keychain／`auth.json` 查詢；「登入時啟動」在齒輪選單
+- 面板最下面一列是 token 用量：今天與最近 7 天的用量照 API 定價是多少錢；點進去可以切換今天／7 天／30 天，
+  看每個工具、每個帳號用了多少，再點帳號看各模型
+- 額度不需要安裝指令，App 自己讀 Keychain／`auth.json` 查詢；token 用量那一列由 `ai-usage` 指令計算，
+  要裝指令才有。「登入時啟動」在齒輪選單
 
 **指令（zsh、bash、fish）**
 
@@ -153,7 +156,8 @@ curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/uninstall.sh
 
 - `lang`：`"zh"` 或 `"en"`，介面語言（見[語言](#語言)）
 - `update_check`：設成 `false` 就不自動檢查新版
-- `token_log`：設成 `false` 就不在背景記錄 token 用量；`prices`：補上或修改某個模型的 API 價格（見 Token 記錄）
+- `token_log`：設成 `false` 就不在背景記錄 token 用量，選單列 App 也不顯示那一列；`prices`：補上或修改某個模型的
+  API 價格（見 Token 記錄）
 - `auto`：調整 `ai-auto` 怎麼選（見[跨工具](#跨工具ai-auto)）；沒寫 = 裝了的工具都參與、不加權
 
 ### 語言
@@ -233,7 +237,7 @@ ai-usage log --csv > usage.csv     # 匯出（試算表用）
 **Token 記錄**
 
 `ai-usage tokens` 列出每個帳號、每個模型用了多少 tokens，以及這些用量照 API 計價要多少錢
-（Claude Code 與 Codex；Antigravity 還沒有）。
+（Claude Code、Codex，以及試驗性的 Antigravity）。選單列 App 的面板最下面也看得到。
 
 ```
 Token 用量 · 最近 7 天
@@ -252,17 +256,17 @@ Codex
 ```zsh
 ai-usage tokens                       # 最近 7 天：工具 → 帳號 → 模型
 ai-usage tokens --daily --days 30     # 每天一行
-ai-usage tokens --all --tool claude --account work
+ai-usage tokens --all --tool claude --account work    # --tool：claude、codex、agy
 ai-usage tokens --model opus          # 只看名稱含 opus 的模型
 ai-usage tokens --csv > tokens.csv    # 每天、每個帳號、每個模型一列（--json 輸出 JSON）
 ```
 
-- **資料來源**：Claude Code 和 Codex 本來就會把每次請求的 tokens 數字寫進自己存在這台電腦上的對話記錄
-  （`~/.claude/projects`、`~/.codex/sessions`）。這裡只讀模型名稱和數字，不讀對話內容，也不會傳到任何地方；
-  按天加總後存在 `~/.local/state/ai-usage/tokens.db`。
+- **資料來源**：這些工具本來就會把每次請求的 tokens 數字寫進自己存在這台電腦上的對話記錄
+  （`~/.claude/projects`、`~/.codex/sessions`、`~/.gemini/antigravity-cli/conversations`）。這裡只讀模型名稱和數字，
+  不讀對話內容，也不會傳到任何地方；按天加總後存在 `~/.local/state/ai-usage/tokens.db`。
 - **在背景自動更新**：工具會自己清掉舊的對話記錄（Claude Code 預設留 30 天），所以狀態列更新、用 `claude-as`
-  等指令開啟工具、執行 `ai-usage` 時，都會順便把新的用量讀進來（最多 5 分鐘一次）。記下來的數字在對話記錄被清掉後仍然保留；
-  第一次執行會把還留著的對話記錄全部讀進來。
+  等指令開啟工具、執行 `ai-usage` 時，都會順便把新的用量讀進來（最多 5 分鐘一次）；選單列 App 開著的時候每 10 分鐘讀一次。
+  記下來的數字在對話記錄被清掉後仍然保留；第一次執行會把還留著的對話記錄全部讀進來。
 - **每次請求只算一次**：對話記錄裡同一次請求會重複出現（回應的每個部分各一行、subagent 的記錄檔、接續對話時的複製）。
 - **欄位**：輸入＝沒有走快取的輸入；快取寫入／快取讀取＝prompt caching；輸出包含思考（thinking）。
 - **API 價格**是照公開定價估算的（表格下方會寫是哪一天的價格），快取價、快速模式、長上下文的加價都有算。
@@ -275,9 +279,18 @@ ai-usage tokens --csv > tokens.csv    # 每天、每個帳號、每個模型一�
 - **帳號**：對話記錄裡只有帳號的 ID，要對回你取的帳號名稱。依據有：原生登入、查 Claude 用量時回應帶的組織 ID、
   Claude Code 狀態列（`ai-usage statusline --install`）、Codex 各帳號的 `auth.json`。對不上的用量列在「未知」。
   Claude 的對話中途換帳號接續（`claude-alt -c`）會分別記到兩個帳號；Codex 的對話算在開啟它的帳號上。
-- **關閉**：設定檔最上層加 `"token_log": false`，或設環境變數 `AI_USAGE_NO_TOKEN_LOG=1`，就不在背景讀取；
-  執行 `ai-usage tokens` 時還是會讀。
-- 選單列 App 目前不顯示 tokens；只開 App、不用指令的話不會記錄。
+- **Antigravity（試驗性）**：它的對話檔格式沒有文件說明，這裡的讀法是從資料看出來的，它改版後可能讀不到（讀不懂的一律跳過，
+  不會亂算）。檔案以唯讀、不上鎖的方式開啟，不會卡住正在執行的 agy。和另外兩個工具不同的地方：
+  - 對話檔沒有寫帳號。帳號是從 agy 每次執行的 log 回推的（那個時間點登入的是誰）；agy 只留最近一段時間的 log，
+    更早的用量列在「未知」。記錄裡只存 email 的雜湊，不存 email。
+  - 沒有快取寫入的數字，所以透過它用 Claude 模型的金額會偏低。
+  - 模型名稱後面接著思考強度（`claude-sonnet-5-5-high`），照沒有強度的那個模型計價；公開價目表上沒有的名稱
+    （例如試用中的模型）不估價，可以用 `"prices"` 自己補。
+- **選單列 App**：面板最下面一列顯示今天與最近 7 天的金額，點進去是今天／7 天／30 天各工具、帳號、模型的用量。
+  App 不自己讀對話記錄，而是執行 `ai-usage tokens --days 30 --json`（啟動時與之後每 10 分鐘），所以要裝指令（1.7.0 以上；
+  `~/.local/bin`、`/opt/homebrew/bin` 或 `/usr/local/bin`）；沒裝的話那一列會提示。只開 App 也會持續記錄。
+- **關閉**：設定檔最上層加 `"token_log": false`，或設環境變數 `AI_USAGE_NO_TOKEN_LOG=1`，就不在背景讀取，
+  選單列 App 也不顯示那一列；執行 `ai-usage tokens` 時還是會讀。
 
 **tmux／Starship／p10k**
 

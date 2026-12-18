@@ -148,7 +148,7 @@ def test_nothing_recorded_yet(capsys):
 
 
 def test_wrong_arguments(capsys):
-    for argv in (["--days", "x"], ["--days", "0"], ["--days"], ["--tool", "agy"], ["--bogus"]):
+    for argv in (["--days", "x"], ["--days", "0"], ["--days"], ["--tool", "nope"], ["--tool"], ["--bogus"]):
         with pytest.raises(SystemExit) as e:
             tokens.main(argv)
         assert e.value.code not in (0, None), argv

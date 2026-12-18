@@ -1,4 +1,4 @@
-// 狀態：定時抓三個工具的用量
+// 狀態：定時抓三個工具的用量，以及 token 用量（Tokens.swift）
 import SwiftUI
 
 /// rawValue 存在使用者的偏好設定裡（@AppStorage("barMode")），不要改；顯示用 title。
@@ -26,10 +26,19 @@ final class Store {
     var states: [Tool: ToolState] = Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0, ToolState()) })
     var now = Date()
     var update: UpdateStatus = .idle
+    var tokens: TokenState = .off
+    var tokensLoading = false
+    var tokensUpdated: Date?
     private var timers: [Timer] = []
 
     init(autostart: Bool = true) {
         guard autostart else { return }
+        // Token 用量：啟動時讀一次，之後每 10 分鐘（指令只讀對話記錄新增的部分，很快）
+        if TokenLog.enabled { tokens = .loading }
+        Task { await refreshTokens() }
+        timers.append(Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refreshTokens() }
+        })
         for t in Tool.allCases {
             Task { await refresh(t) }
             timers.append(Timer.scheduledTimer(withTimeInterval: t.interval, repeats: true) { [weak self] _ in
@@ -73,7 +82,25 @@ final class Store {
     var visibleTools: [Tool] { Tool.allCases.filter { states[$0]?.available ?? true } }
     var anyLoading: Bool { states.values.contains { $0.loading } }
 
-    func refreshAll() { for t in Tool.allCases { Task { await refresh(t, manual: true) } } }
+    func refreshAll() {
+        for t in Tool.allCases { Task { await refresh(t, manual: true) } }
+        Task { await refreshTokens() }
+    }
+
+    func refreshTokens() async {
+        if tokensLoading { return }
+        tokensLoading = true
+        let r = await Self.background { TokenLog.load() }
+        tokens = r
+        tokensUpdated = Date()
+        tokensLoading = false
+    }
+
+    /// 打開 token 用量那一頁時：數字超過一分鐘就重讀
+    func refreshTokensIfOld() async {
+        if let t = tokensUpdated, Date().timeIntervalSince(t) < 60 { return }
+        await refreshTokens()
+    }
 
     func refresh(_ t: Tool, manual: Bool = false) async {
         if states[t]?.loading == true { return }
