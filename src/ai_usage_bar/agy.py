@@ -7,7 +7,7 @@ token 內容從不輸出；寫 Keychain 透過 `security -i` 的 stdin，不放�
 import base64, json, os, re, subprocess, sys, time
 from datetime import datetime
 
-from .common import (IS_MAC, check_name, config, load_config_file, log_usage, ordered, rank, rename_shared,
+from .common import (IS_MAC, check_name, cmd, config, load_config_file, log_usage, ordered, rank, rename_shared,
                      score_account, tr, weight, write_json)
 
 HELP = tr("""Antigravity CLI（agy）多帳號：替換 Keychain 裡唯一那筆登入（service gemini / account antigravity）。
@@ -231,9 +231,9 @@ def switch(target):
                 for x in SLOTS:
                     delete(SERVICE, x)
             why = (st.stdout + st.stderr).strip()
-            sys.exit(tr(f"{target} 的登入已失效（{why}）；已還原成 {n or '原本的登入'}。請用 agy-add {target} 重新登入",
+            sys.exit(tr(f"{target} 的登入已失效（{why}）；已還原成 {n or '原本的登入'}。請用 {cmd('add', 'agy')} {target} 重新登入",
                         f"The login for {target} is no longer valid ({why}); restored {n or 'the previous login'}. "
-                        f"Sign in again with agy-add {target}"))
+                        f"Sign in again with {cmd('add', 'agy')} {target}"))
     print(tr(f"Antigravity 帳號：{n or '?'} → {target}", f"Antigravity account: {n or '?'} → {target}"), file=sys.stderr)
 
 

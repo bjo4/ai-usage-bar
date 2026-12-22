@@ -19,7 +19,7 @@ say() { if (( ZH )); then print -r -- "$1"; else print -r -- "$2"; fi }      # s
 if grep -q 'ai-usage.* statusline' "$HOME/.claude/settings.json" 2>/dev/null && [[ -x "$BIN/ai-usage" ]]; then
   "$BIN/ai-usage" statusline --uninstall
 fi
-for f in ai-usage claude-usage codex-usage agy-account aiu_common.py; do
+for f in aub ai-usage claude-usage codex-usage agy-account aiu_common.py; do
   [[ -L "$BIN/$f" && "$(readlink "$BIN/$f")" == *ai-usage-bar* ]] && rm -f "$BIN/$f" && say "已移除 $BIN/$f" "Removed $BIN/$f"
 done
 if grep -q "shell/ai-usage.zsh" "$HOME/.zshrc" 2>/dev/null; then

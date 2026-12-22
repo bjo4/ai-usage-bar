@@ -203,7 +203,7 @@ def test_the_command_in_english():
 def test_the_command_is_in_the_help():
     for lang, word in (("zh", "等同 API 價格"), ("en", "API price")):
         text = run("--help", lang=lang).stdout
-        assert "ai-usage tokens" in text and word in text and '"prices"' in text and '"token_log"' in text
+        assert "aub tokens" in text and word in text and '"prices"' in text and '"token_log"' in text
 
 
 # ---- keeping the log up to date --------------------------------------------------------

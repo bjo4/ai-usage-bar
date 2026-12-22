@@ -44,7 +44,7 @@ done
 if [[ $(uname) != Darwin ]]; then
   say "這個安裝程式只支援 macOS。Linux / WSL 請用：" "This installer is for macOS. On Linux / WSL use:" >&2
   print -r -- "  uv tool install ai-usage-bar        # or: pipx install ai-usage-bar" >&2
-  print -r -- "  echo 'eval \"\$(ai-usage init bash)\"' >> ~/.bashrc" >&2
+  print -r -- "  echo 'eval \"\$(aub init bash)\"' >> ~/.bashrc" >&2
   exit 1
 fi
 
@@ -77,14 +77,14 @@ if (( WANT_CLI )); then
                                        "python3 is needed (xcode-select --install, or brew install python)"
   mkdir -p "$BIN"
   rm -f "$BIN/aiu_common.py"   # a file from before 1.1.0
-  for f in ai-usage claude-usage codex-usage agy-account; do
+  for f in aub ai-usage claude-usage codex-usage agy-account; do
     if [[ -e "$BIN/$f" && ! -L "$BIN/$f" ]]; then
       mv "$BIN/$f" "$BIN/$f.bak"; say "已備份舊的 $BIN/$f → $f.bak" "Kept the old $BIN/$f as $f.bak"
     fi
     ln -sf "$ROOT/bin/$f" "$BIN/$f"
   done
-  say "✓ 指令：ai-usage、claude-usage、codex-usage、agy-account（$BIN）" \
-      "✓ Commands: ai-usage, claude-usage, codex-usage, agy-account ($BIN)"
+  say "✓ 指令：aub（ai-usage、claude-usage、codex-usage、agy-account 也都在）（$BIN）" \
+      "✓ Commands: aub (also ai-usage, claude-usage, codex-usage, agy-account) ($BIN)"
 
   if [[ ! -f $CONFIG ]]; then
     mkdir -p "${CONFIG:h}"
@@ -132,10 +132,10 @@ fi
 
 echo
 if (( WANT_CLI )); then
-  say "完成。開新的終端機（或執行 source ~/.zshrc）後可用 claude-as / codex-as / agy-as / ai-auto 等指令。" \
-      "Done. Open a new terminal (or run: source ~/.zshrc) to use claude-as, codex-as, agy-as, ai-auto and the others."
-  say "用 bash 或 fish：把 eval \"\$(ai-usage init bash)\" 加到 ~/.bashrc，或把 ai-usage init fish | source 加到 ~/.config/fish/config.fish。" \
-      "bash or fish: add  eval \"\$(ai-usage init bash)\"  to ~/.bashrc, or  ai-usage init fish | source  to ~/.config/fish/config.fish."
+  say "完成。開新的終端機（或執行 source ~/.zshrc）後可以開始用：aub（所有帳號的用量）、aub as claude <帳號>、aub auto；全部指令：aub --help" \
+      "Done. Open a new terminal (or run: source ~/.zshrc) to start: aub (usage of every account), aub as claude <account>, aub auto. All commands: aub --help"
+  say "用 bash 或 fish：把 eval \"\$(aub init bash)\" 加到 ~/.bashrc，或把 aub init fish | source 加到 ~/.config/fish/config.fish。" \
+      "bash or fish: add  eval \"\$(aub init bash)\"  to ~/.bashrc, or  aub init fish | source  to ~/.config/fish/config.fish."
   say "帳號設定：$CONFIG" "Accounts and options: $CONFIG"
 else
   say "完成。" "Done."

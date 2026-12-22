@@ -69,6 +69,17 @@ def tr(zh, en):
     return zh if ZH else en
 
 
+# 使用者打的是哪個名字：aub 和 ai-usage 是同一支程式，訊息裡的指令跟著使用者打的寫。
+SELF = "aub" if os.path.basename(sys.argv[0] if sys.argv else "") == "aub" else "ai-usage"
+
+
+def cmd(verb, tool):
+    """訊息裡提到的指令：用 aub 執行時是 "aub as claude"，否則是舊的寫法 "claude-as"。"""
+    if SELF == "aub":
+        return f"aub {verb} {tool}"
+    return f"{tool}-{verb}"
+
+
 def config(tool):
     try:
         c = json.load(open(CONFIG)).get(tool)

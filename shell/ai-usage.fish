@@ -1,6 +1,10 @@
 # ai-usage-bar: several Claude Code / Codex / Antigravity CLI accounts side by side (fish).
-# Load:  ai-usage init fish | source   (put it in ~/.config/fish/config.fish)
+# Load:  aub init fish | source   (put it in ~/.config/fish/config.fish)
 #
+#   aub                          every account of every tool in one table (aub is short for ai-usage)
+#   aub as|alt|auto|add|rename   open a tool with an account, add and rename accounts: aub --help
+#
+# The older names, which do the same (tool = claude, codex, agy):
 #   <tool>-as <account> [args]   open the tool with that account, e.g. claude-as work -c
 #   <tool>-alt [args]            open with the account after the current one
 #                                (out of quota: /exit, then claude-alt -c continues the conversation)
@@ -10,10 +14,15 @@
 #   <tool>-rename <old> <new>    rename an account (login, config and usage log move together)
 #   ai-auto [args]               compare the accounts of every tool and open the best one
 #   ai-usage [watch]             every account of every tool in one table
-# tool = claude, codex, agy (agy: macOS only).   Accounts, order, plan weights: ~/.config/ai-usage/config.json
+# agy: macOS only.   Accounts, order, plan weights: ~/.config/ai-usage/config.json
 #
 # The logic lives in `ai-usage` (Python); these functions only forward to it, so zsh, bash and fish
 # behave the same. 邏輯都在 ai-usage（Python）裡，這些函式只是轉呼叫。
+
+# Installed before `aub` existed and updated with git pull: there is no link to it yet.
+if not command -q aub
+    function aub; command ai-usage $argv; end
+end
 
 # `claude` and `codex` go through ai-usage as well, so the account in use is recorded.
 # If ai-usage is no longer installed they fall back to the real command.
@@ -64,4 +73,29 @@ for c in codex-as codex-rename
 end
 for c in agy-as agy-rename
     complete -c $c -n $__aiu_first -f -a '(command agy-account list --names 2>/dev/null)'
+end
+
+# aub / ai-usage: subcommands, then tools, then account names
+function __aiu_at --description 'N words so far, and the first argument is one of the others'
+    set -l t (commandline -opc)
+    test (count $t) -eq $argv[1]; or return 1
+    test (count $argv) -eq 1; or contains -- $t[2] $argv[2..-1]
+end
+function __aiu_names --description 'Account names of the tool on the command line'
+    set -l t (commandline -opc)
+    switch $t[3]
+        case claude
+            command claude-usage --list 2>/dev/null
+        case codex
+            command codex-usage --list 2>/dev/null
+        case agy
+            command agy-account list --names 2>/dev/null
+    end
+end
+for c in aub ai-usage
+    complete -c $c -n '__aiu_at 1' -f -a 'as alt auto add rename pick watch line log tokens statusline init version help'
+    complete -c $c -n '__aiu_at 2 as alt auto add rename' -f -a 'claude codex agy'
+    complete -c $c -n '__aiu_at 2 native' -f -a 'claude codex'
+    complete -c $c -n '__aiu_at 2 init' -f -a 'zsh bash fish'
+    complete -c $c -n '__aiu_at 3 as rename' -f -a '(__aiu_names)'
 end

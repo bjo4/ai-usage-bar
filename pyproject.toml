@@ -24,6 +24,7 @@ Changelog = "https://github.com/bjo4/ai-usage-bar/blob/main/CHANGELOG.md"
 Issues = "https://github.com/bjo4/ai-usage-bar/issues"
 
 [project.scripts]
+aub = "ai_usage_bar.cli:main"
 ai-usage = "ai_usage_bar.cli:main"
 claude-usage = "ai_usage_bar.claude:main"
 codex-usage = "ai_usage_bar.codex:main"

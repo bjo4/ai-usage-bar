@@ -125,7 +125,10 @@ def test_version_one_line_installer(fake_curl):
     (fake_curl / "latest").write_text("v1.9.0")
     code, out = version_cmd(install(f"{HOME}/.local/share/ai-usage-bar", extra=["install.sh"]), fake_curl)
     assert code == 0 and out.startswith("ai-usage 1.2.0\n有新版 1.9.0\n")
-    assert out.rstrip().endswith("升級：curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/install.sh | zsh")
+    line = "升級：curl -fsSL https://raw.githubusercontent.com/bjo4/ai-usage-bar/main/install.sh | zsh"
+    assert out.rstrip().endswith(line + " -s -- --no-app"), "the app was not installed, so an update does not add it"
+    os.makedirs(f"{HOME}/Applications/AI Usage.app")
+    assert version_cmd(f"{HOME}/.local/share/ai-usage-bar", fake_curl)[1].rstrip().endswith(line)
 
 
 def test_version_in_english(fake_curl):
@@ -138,9 +141,9 @@ def test_version_in_english(fake_curl):
 def test_version_git_clone(fake_curl):
     (fake_curl / "latest").write_text("v1.9.0")
     assert version_cmd(install(f"{HOME}/code/my-clone", extra=[".git"]), fake_curl)[1].rstrip().endswith(
-        "升級：git -C ~/code/my-clone pull")
+        "升級：git -C ~/code/my-clone pull --ff-only")
     spaced = install(f"{HOME}/my code/clone", extra=[".git"])
-    assert version_cmd(spaced, fake_curl)[1].rstrip().endswith(f"升級：git -C '{spaced}' pull")
+    assert version_cmd(spaced, fake_curl)[1].rstrip().endswith(f"升級：git -C '{spaced}' pull --ff-only")
 
 
 def test_version_homebrew(fake_curl, tmp_path):
@@ -148,7 +151,8 @@ def test_version_homebrew(fake_curl, tmp_path):
     (fake_curl / "latest").write_text("v1.9.0")
     root = install(str(tmp_path / "brew/Cellar/ai-usage-bar/1.2.0/libexec"), version=None)
     code, out = version_cmd(root, fake_curl)
-    assert out.startswith("ai-usage 1.2.0\n有新版 1.9.0") and out.rstrip().endswith("升級：brew upgrade ai-usage-bar")
+    assert out.startswith("ai-usage 1.2.0\n有新版 1.9.0") and out.rstrip().endswith(
+        "升級：brew update && brew upgrade ai-usage-bar")
 
 
 def test_version_unknown_install_and_unknown_version(fake_curl, tmp_path):

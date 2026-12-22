@@ -19,7 +19,7 @@ import json, os, subprocess, sys, time
 from datetime import date, datetime, timedelta, timezone
 
 from . import prices
-from .common import CACHE_DIR, CLAUDE_DIR, CONFIG, HOME, LOG_DIR, config, pad, renamed, tr, width, write_json
+from .common import CACHE_DIR, CLAUDE_DIR, CONFIG, HOME, LOG_DIR, SELF, cmd, config, pad, renamed, tr, width, write_json
 
 DB = f"{LOG_DIR}/tokens.db"
 SESSIONS = f"{LOG_DIR}/claude-sessions.json"    # 狀態列記下的 {對話 ID: {"n": 帳號名稱, "t": 時間, "x": 換過帳號}}
@@ -676,7 +676,7 @@ def _group(rs, key):
 USAGE = tr("用法：ai-usage tokens [--days N | --all] [--daily] [--tool claude|codex|agy] [--account 名稱] [--model 字串]\n"
            "                       [--json | --csv] [--path]",
            "Usage: ai-usage tokens [--days N | --all] [--daily] [--tool claude|codex|agy] [--account NAME] [--model TEXT]\n"
-           "                       [--json | --csv] [--path]")
+           "                       [--json | --csv] [--path]").replace("ai-usage tokens", f"{SELF} tokens")
 COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 DIM, BOLD = "2", "1"
 
@@ -825,7 +825,8 @@ def main(argv):
             return print(tr("還沒有記錄。用過 Claude Code、Codex 或 Antigravity 之後就會有（讀的是它們存在這台電腦上的對話記錄）。",
                             "No records yet. They appear once Claude Code, Codex or Antigravity has been used (they are "
                             "read from the session files those tools keep on this computer)."))
-        return print(tr("這段期間沒有記錄。全部期間：ai-usage tokens --all", "No records in this period. Everything: ai-usage tokens --all")
+        return print(tr(f"這段期間沒有記錄。全部期間：{SELF} tokens --all",
+                        f"No records in this period. Everything: {SELF} tokens --all")
                      if nothing else tr("沒有記錄符合這些條件。", "No records match these filters."))
     print("\n".join(_by_day(got) if o.get("daily") else _by_account(got)))
     notes = [tr(f"API 價格：照 {prices.AS_OF} 的公開定價估算（美元）。訂閱方案不是這樣收費，這只是把用量換算成同一個單位方便比較。",
@@ -834,7 +835,8 @@ def main(argv):
     free = sorted({r["model"] for r in got if r["cost"] is None})
     if free:
         notes.append(tr("沒有價格的模型（不算進金額）： ", "Models without a price (left out of the amount): ") + ", ".join(free)
-                     + tr("  可以在設定檔的 \"prices\" 補上，見 ai-usage --help", "  - add them under \"prices\" in the config file, see ai-usage --help"))
+                     + tr(f"  可以在設定檔的 \"prices\" 補上，見 {SELF} --help",
+                          f"  - add them under \"prices\" in the config file, see {SELF} --help"))
     agy = [r for r in got if r["tool"] == "agy"]
     rest = [r for r in got if r["tool"] != "agy"]      # 最後兩則說的是 Claude Code 與 Codex；Antigravity 的另外說
     if agy:
@@ -854,17 +856,18 @@ def main(argv):
                         "the log of each of its runs, and it keeps those only for a while, so older usage cannot be "
                         "put under an account."))
     if any(not r["known"] and r["id"] for r in rest):
-        notes.append(tr("「未知·xxxxxx」：記錄裡的帳號對不上現在的帳號名稱（例如已經移除的帳號）。Claude 的帳號查過一次用量就對得上：ai-usage --fresh",
+        notes.append(tr("「未知·xxxxxx」：記錄裡的帳號對不上現在的帳號名稱（例如已經移除的帳號）。"
+                        f"Claude 的帳號查過一次用量就對得上：{SELF} --fresh",
                         "\"unknown·xxxxxx\": the account in the records matches none of the current account names (a removed "
-                        "account, for example). Claude accounts are matched once their usage has been queried: ai-usage --fresh"))
+                        f"account, for example). Claude accounts are matched once their usage has been queried: {SELF} --fresh"))
     if any(not r["known"] and not r["id"] for r in rest):
-        notes.append(tr("「未知」：這些對話的記錄沒有寫是哪個帳號。Claude Code 裝了狀態列（ai-usage statusline --install）"
-                        "並用 claude-as 等指令開啟，之後的對話就認得出來。",
+        notes.append(tr(f"「未知」：這些對話的記錄沒有寫是哪個帳號。Claude Code 裝了狀態列（{SELF} statusline --install）"
+                        f"並用 {cmd('as', 'claude')} 等指令開啟，之後的對話就認得出來。",
                         "\"unknown\": the session files do not say which account made these requests. With the status line "
-                        "installed in Claude Code (ai-usage statusline --install) and sessions opened through claude-as and "
+                        f"installed in Claude Code ({SELF} statusline --install) and sessions opened through {cmd('as', 'claude')} and "
                         "the other launchers, later sessions are recognised."))
-    notes.append(tr("每日：ai-usage tokens --daily　全部期間：--all　匯出：--json、--csv",
-                    "Per day: ai-usage tokens --daily   Everything: --all   Export: --json, --csv"))
+    notes.append(tr(f"每日：{SELF} tokens --daily　全部期間：--all　匯出：--json、--csv",
+                    f"Per day: {SELF} tokens --daily   Everything: --all   Export: --json, --csv"))
     print(_paint(DIM, "\n" + "\n".join(notes)))
 
 

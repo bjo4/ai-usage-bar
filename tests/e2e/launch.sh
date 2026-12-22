@@ -106,6 +106,31 @@ chk "codex-rename work office" '(( rc == 0 )) && [[ "$(codex-usage --list | tr "
 out="$(run 'codex-as office' 2>&1)"
 chk "the renamed Codex account opens" '[[ "$out" == "CODEX home=$HOME/.codex-accounts/office args=--no-daemon" ]]'
 chk "claude-usage / codex-usage / ai-usage still run with the functions loaded" 'run "claude-usage --list; codex-usage --list; ai-usage --version" >/dev/null 2>&1'
+echo "-- aub: one command for all of it"
+out="$(run "aub as claude office -c 'a b'" 2>&1)"
+chk "aub as claude office" '[[ "$out" == "CLAUDE acct=office tok=sk-ant-oat01-FAKEWORK args=-c a b" ]]'
+out="$(run 'aub alt claude' 2>&1)"
+chk "aub alt claude: office → personal" '[[ "$out" == *"Claude 帳號：office → personal"*"CLAUDE acct=personal tok=none args=" ]]'
+out="$(run 'aub add codex extra' 2>&1)"; rc=$?
+chk "aub add codex extra signs in inside its own directory" '(( rc == 0 )) && [[ "$out" == "CODEX login home=$HOME/.codex-accounts/extra" ]]'
+out="$(run 'aub rename codex extra spare' 2>&1)"; rc=$?
+chk "aub rename codex extra spare" '(( rc == 0 )) && [[ -d "$HOME/.codex-accounts/spare" && ! -e "$HOME/.codex-accounts/extra" ]]'
+rm -rf "${HOME:?}/.codex-accounts/spare"
+out="$(run 'aub rename claude office work && aub rename claude work office' 2>&1)"; rc=$?
+chk "aub rename claude moves the token there and back" '(( rc == 0 )) && [[ "$(secret claude-token-office)" == sk-ant-oat01-FAKEWORK ]] && ! has_secret claude-token-work'
+codex_resp native 40 30
+out="$(run 'aub auto' 2>"$SBX/err")"
+chk "aub auto compares every tool, like ai-auto" '[[ "$out" == "CODEX home=native args=" && "$(tail -1 "$SBX/err")" == "→ 使用 aub as codex personal" ]]'
+out="$(run 'aub auto codex hi' 2>/dev/null)"
+chk "aub auto codex: only that tool's accounts" '[[ "$out" == "CODEX home=native args=hi" ]]'
+chk "aub shows the table and the same version as ai-usage" '[[ "$(run "aub" 2>/dev/null)" == *"Claude Code"*office*Codex* && "$(run "aub --version")" == "aub $(run "ai-usage --version" | cut -d" " -f2)" ]]'
+mkdir -p "$SBX/only"; ln -s "$(command -v ai-usage)" "$SBX/only/ai-usage"
+case "$SH" in
+  fish) out="$(fish --no-config -c "set PATH '$SBX/only' '$FAKEBIN' (dirname (command -s python3)) /usr/bin /bin; ai-usage init fish | source; type -t aub; aub as codex personal hi" 2>&1)" ;;
+  *)    out="$(PATH="$SBX/only:$FAKEBIN:$(dirname "$(command -v python3)"):$(dirname "$(command -v "$SH")"):/usr/bin:/bin" run 'aub as codex personal hi' 2>&1)" ;;
+esac
+chk "installed before aub existed and updated with git pull: a function stands in → $out" '[[ "$out" == *"CODEX home=native args=hi" ]]'
+
 if [ "$OS" != Darwin ]; then
   out="$(run 'agy-as work' 2>&1)"; rc=$?
   chk "agy-as outside macOS explains itself" '(( rc == 1 )) && [[ "$out" == *"只支援 macOS"* ]]'
@@ -114,14 +139,22 @@ fi
 echo "-- completion"
 case "$SH" in
   zsh)
-    out="$(zsh -fc 'autoload -Uz compinit; compinit -u -d "$HOME/.zcompdump"; eval "$(ai-usage init zsh)"; print -r -- "$_comps[claude-as] $_comps[codex-rename] $_comps[agy-as]"' 2>&1)"
-    chk "completion functions are registered" '[[ "$out" == "_aiu_claude _aiu_codex _aiu_agy" ]]' ;;
+    out="$(zsh -fc 'autoload -Uz compinit; compinit -u -d "$HOME/.zcompdump"; eval "$(ai-usage init zsh)"; print -r -- "$_comps[claude-as] $_comps[codex-rename] $_comps[agy-as] $_comps[aub] $_comps[ai-usage]"' 2>&1)"
+    chk "completion functions are registered" '[[ "$out" == "_aiu_claude _aiu_codex _aiu_agy _aiu_main _aiu_main" ]]'
+    # what Tab would offer: compadd replaced by one that prints
+    out="$(zsh -fc 'autoload -Uz compinit; compinit -u -d "$HOME/.zcompdump"; eval "$(ai-usage init zsh)"; compadd() { shift; print -r -- "$*"; }
+      t() { words=("$@"); CURRENT=$#; _aiu_main; }; t aub ""; t aub as ""; t aub as claude ""; t aub rename codex ""; t aub native ""; t aub tokens ""; t aub as claude personal ""' 2>&1)"
+    chk "Tab after aub: subcommands, tools, accounts" '[[ "$out" == "as alt auto add rename "*$'"'"'\nclaude codex agy\npersonal office\npersonal office\nclaude codex'"'"' ]]' ;;
   bash)
     out="$(run 'COMP_WORDS=(claude-as ""); COMP_CWORD=1; _aiu_claude; echo "${COMPREPLY[*]}"; COMP_WORDS=(codex-as of); _aiu_codex; echo "${COMPREPLY[*]}"; complete -p agy-rename' 2>&1)"
-    chk "completion offers the account names" '[[ "$out" == "personal office"$'"'"'\n'"'"'"office"$'"'"'\n'"'"'*"_aiu_agy agy-rename" ]]' ;;
+    chk "completion offers the account names" '[[ "$out" == "personal office"$'"'"'\n'"'"'"office"$'"'"'\n'"'"'*"_aiu_agy agy-rename" ]]'
+    out="$(run 't() { COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); _aiu_main; echo "${COMPREPLY[*]}"; }; t aub re; t aub as ""; t aub as claude ""; t aub rename codex of; t aub native ""; t aub tokens ""; complete -p aub ai-usage' 2>&1)"
+    chk "Tab after aub: subcommands, tools, accounts" '[[ "$out" == $'"'"'rename\nclaude codex agy\npersonal office\noffice\nclaude codex\n\n'"'"'*"_aiu_main aub"*"_aiu_main ai-usage" ]]' ;;
   fish)
     out="$(run "complete -C 'claude-as '; echo ====; complete -C 'codex-rename of'" 2>&1)"
-    chk "completion offers the account names (fish sorts them)" '[[ "${out%%====*}" == *personal* && "${out%%====*}" == *office* && "${out##*====}" == *office* && "${out##*====}" != *personal* ]]' ;;
+    chk "completion offers the account names (fish sorts them)" '[[ "${out%%====*}" == *personal* && "${out%%====*}" == *office* && "${out##*====}" == *office* && "${out##*====}" != *personal* ]]'
+    out="$(run "complete -C 'aub re'; echo ====; complete -C 'aub as '; echo ====; complete -C 'aub as claude '; echo ====; complete -C 'aub rename codex of'" 2>&1 | tr "\n" " ")"
+    chk "Tab after aub: subcommands, tools, accounts → $out" '[[ "$out" == "rename"*"==== agy claude codex ==== office personal ==== office " ]]' ;;
 esac
 
 echo "-- ai-usage is gone (uninstalled) but the functions are still loaded"

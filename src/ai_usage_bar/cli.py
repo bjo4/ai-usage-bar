@@ -3,124 +3,133 @@ import fcntl, json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import __version__, update
-from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, config, log_usage, pad, read_log, renamed,
+from .common import (CACHE_DIR, CLAUDE_DIR, IS_MAC, LOG_DIR, SELF, config, log_usage, pad, read_log, renamed,
                      score_account, status_blocks, tr, weight, width)
 
 HELP = tr("""一次看 Claude Code / Codex / Antigravity 所有帳號的用量，以及用指定的帳號開啟這些工具。
 
-  ai-usage [--fresh]               一張表列出所有帳號（--json 輸出 JSON）
-  ai-usage pick [--tools 工具,…]   所有工具的帳號一起比，印出 ai-auto 會開哪個（只看不開）
-  ai-usage watch [秒數]            在終端機持續更新（預設 60 秒，最少 30 秒），Ctrl-C 離開
-  ai-usage line [--ansi|--tmux]    一行摘要，給 tmux / Starship / p10k 等狀態列用（快取 2 分鐘）
-  ai-usage statusline [-- 指令…]   Claude Code 的 statusLine；`--` 後面可接原本的 statusLine 指令，
+  aub [--fresh]                    一張表列出所有帳號（--json 輸出 JSON）
+  aub pick [--tools 工具,…]        所有工具的帳號一起比，印出 aub auto 會開哪個（只看不開）
+  aub watch [秒數]                 在終端機持續更新（預設 60 秒，最少 30 秒），Ctrl-C 離開
+  aub line [--ansi|--tmux]         一行摘要，給 tmux / Starship / p10k 等狀態列用（快取 2 分鐘）
+  aub statusline [-- 指令…]        Claude Code 的 statusLine；`--` 後面可接原本的 statusLine 指令，
                                    它的輸出照常顯示，這一行接在最後
-  ai-usage statusline --install    寫進 ~/.claude/settings.json（原本有 statusLine 就自動串在前面）
-  ai-usage statusline --uninstall  還原成原本的 statusLine
-  ai-usage log [--days N] [--tool T] [--account A]
+  aub statusline --install         寫進 ~/.claude/settings.json（原本有 statusLine 就自動串在前面）
+  aub statusline --uninstall       還原成原本的 statusLine
+  aub log [--days N] [--tool T] [--account A]
                                    用量記錄：每個帳號的用量曲線（預設 7 天）；--raw 逐筆、--csv 匯出、--path 位置
-  ai-usage tokens [--days N | --all] [--daily] [--tool T] [--account A] [--model M]
+  aub tokens [--days N | --all] [--daily] [--tool T] [--account A] [--model M]
                                    token 記錄：每個帳號、每個模型用了多少 tokens，以及等同 API 價格（預設 7 天）；
                                    --daily 每天一行、--json / --csv 匯出、--path 位置
-  ai-usage init zsh|bash|fish      印出載入 claude-as 等 shell 函式的指令：eval "$(ai-usage init zsh)"
-  ai-usage version                 目前版本，並檢查有沒有新版（--version 只印版本，不連網）
+  aub init zsh|bash|fish           印出載入 shell 函式和 Tab 補全的指令：eval "$(aub init zsh)"
+  aub version                      目前版本，並檢查有沒有新版（--version 只印版本，不連網）
 
-開啟工具（shell 函式 claude-as、codex-alt、ai-auto… 就是呼叫這幾個；工具 = claude、codex、agy）：
-  ai-usage as <工具> <帳號> [參數]    用指定帳號開啟                        <工具>-as
-  ai-usage alt <工具> [參數]          換「目前帳號的下一個」開啟            <工具>-alt
-  ai-usage auto <工具|all> [參數]     依剩餘額度挑帳號；all = 所有工具一起比   <工具>-auto、ai-auto
-  ai-usage native <工具> [參數]       用原生登入開啟（claude、codex）
-  ai-usage add <工具> <名稱>          新增帳號                              <工具>-add
+開啟工具（工具 = claude、codex、agy）：                                                  舊的寫法
+  aub as <工具> <帳號> [參數]      用指定帳號開啟                                    <工具>-as
+  aub alt <工具> [參數]            換「目前帳號的下一個」開啟                        <工具>-alt
+  aub auto [工具] [參數]           依剩餘額度挑帳號；沒寫工具 = 所有工具一起比       <工具>-auto、ai-auto
+  aub native <工具> [參數]         用原生登入開啟（claude、codex）
+  aub add <工具> <名稱>            新增帳號                                          <工具>-add
+  aub rename <工具> <舊名> <新名>  帳號改名：登入資料、設定檔、記錄一起改            <工具>-rename
 
-表格：▶ 目前帳號　★ 該工具的 *-auto 會選的帳號　┃ 時間進度（這個窗口過了多久）
+aub 是 ai-usage 的短名，兩個是同一支程式。舊的寫法（claude-as、codex-alt、ai-auto…）是 shell 函式，照常可用。
+
+表格：▶ 目前帳號　★ 該工具的 auto 會選的帳號　┃ 時間進度（這個窗口過了多久）
 顏色：藍 = 正常　橘 = 用得比時間快　紅 = 用了 90% 以上
 
 statusline 不連網：目前帳號的用量直接取自 Claude Code 傳進來的資料（同時寫進共用快取，
 選單列 App 和 claude-usage 就不必再查這個帳號），其他帳號讀快取。
-目前帳號的名稱取自環境變數 AI_USAGE_ACCOUNT（claude / claude-as / claude-alt / claude-auto 會設定）；
+目前帳號的名稱取自環境變數 AI_USAGE_ACCOUNT（aub as／alt／auto、claude-as 等指令和 claude 函式會設定）；
 沒有這個變數（例如直接執行 claude 執行檔）時，名稱後面加「?」，只顯示、不寫快取和記錄。
 
 token 記錄（Claude Code、Codex、Antigravity）讀的是這些工具存在這台電腦上的對話記錄
 （~/.claude/projects、~/.codex/sessions、~/.gemini/antigravity-cli/conversations），只取模型名稱和 tokens 數字，
 按天加總存在 ~/.local/state/ai-usage/tokens.db；不讀對話內容、不連網。工具會自己清掉舊的對話記錄，所以狀態列、
-開啟工具、ai-usage、選單列 App 都會順便讀一次（背景最多 5 分鐘一次）。等同 API 價格是照公開定價估算的，
+開啟工具、aub、選單列 App 都會順便讀一次（背景最多 5 分鐘一次）。等同 API 價格是照公開定價估算的，
 訂閱方案不是這樣收費。Antigravity 是試驗性的：它的記錄格式沒有文件，帳號是從它每次執行的 log 回推的
 （它只留最近一段時間的 log，更早的用量列在「未知」），也沒有快取寫入的數字。
 
 設定檔 ~/.config/ai-usage/config.json 最上層可以加：
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
-      ai-auto 用。tools = 哪些工具參與（沒寫 = 裝了的都算；同分時排前面的優先）；weights = 工具的分數倍數（沒寫 = 1）
+      aub auto 用。tools = 哪些工具參與（沒寫 = 裝了的都算；同分時排前面的優先）；weights = 工具的分數倍數（沒寫 = 1）
   "lang": "zh" 或 "en"
       介面語言。沒寫 = 依系統語言（中文環境顯示中文，其餘英文）；環境變數 AI_USAGE_LANG 優先
   "update_check": false
-      不自動檢查新版（平常一天最多向 GitHub 查一次版本號，有新版時在表格最後多一行提示）；
-      環境變數 AI_USAGE_NO_UPDATE_CHECK=1 也可以
+      不自動檢查新版，也不問要不要更新（平常一天最多向 GitHub 查一次版本號，有新版時在表格最後和開工具之前
+      問一次「現在更新嗎？[Y/n]」；回答 n 當天就不再問，只留一行提示）；環境變數 AI_USAGE_NO_UPDATE_CHECK=1 也可以
   "token_log": false
-      不在背景自動記錄 token 用量（ai-usage tokens 執行時還是會讀）；環境變數 AI_USAGE_NO_TOKEN_LOG=1 也可以
+      不在背景自動記錄 token 用量（aub tokens 執行時還是會讀）；環境變數 AI_USAGE_NO_TOKEN_LOG=1 也可以
   "prices": { "模型名稱": { "in": 3, "out": 15, "cache_read": 0.3, "cache_write": 3.75, "cache_write_1h": 6 } }
-      補上或改掉某個模型的 API 價格（美元 / 每百萬 tokens），ai-usage tokens 估價用。
+      補上或改掉某個模型的 API 價格（美元 / 每百萬 tokens），aub tokens 估價用。
       in、out 必填；cache_read、cache_write 沒寫 = 輸入價，cache_write_1h 沒寫 = cache_write
 """, """See the usage of every Claude Code / Codex / Antigravity account at once, and open those tools with a chosen account.
 
-  ai-usage [--fresh]               one table with every account (--json for JSON)
-  ai-usage pick [--tools tool,…]   compare the accounts of all tools and print what ai-auto would open (does not open it)
-  ai-usage watch [seconds]         keep the table updated in the terminal (default 60 s, minimum 30 s); Ctrl-C to quit
-  ai-usage line [--ansi|--tmux]    one-line summary for tmux / Starship / p10k status bars (cached for 2 minutes)
-  ai-usage statusline [-- cmd…]    statusLine for Claude Code; a previous statusLine command can follow `--`:
+  aub [--fresh]                    one table with every account (--json for JSON)
+  aub pick [--tools tool,…]        compare the accounts of all tools and print what aub auto would open (does not open it)
+  aub watch [seconds]              keep the table updated in the terminal (default 60 s, minimum 30 s); Ctrl-C to quit
+  aub line [--ansi|--tmux]         one-line summary for tmux / Starship / p10k status bars (cached for 2 minutes)
+  aub statusline [-- cmd…]         statusLine for Claude Code; a previous statusLine command can follow `--`:
                                    its output is shown as before and this line is added after it
-  ai-usage statusline --install    write it into ~/.claude/settings.json (an existing statusLine is chained in front)
-  ai-usage statusline --uninstall  restore the previous statusLine
-  ai-usage log [--days N] [--tool T] [--account A]
+  aub statusline --install         write it into ~/.claude/settings.json (an existing statusLine is chained in front)
+  aub statusline --uninstall       restore the previous statusLine
+  aub log [--days N] [--tool T] [--account A]
                                    usage history: one curve per account (7 days by default); --raw lists records,
                                    --csv exports, --path prints where the log is
-  ai-usage tokens [--days N | --all] [--daily] [--tool T] [--account A] [--model M]
+  aub tokens [--days N | --all] [--daily] [--tool T] [--account A] [--model M]
                                    token log: how many tokens each account and model used, and what that would
                                    cost at API prices (7 days by default); --daily gives one row per day,
                                    --json / --csv export, --path prints where the log is
-  ai-usage init zsh|bash|fish      print the command that loads claude-as and the other shell functions:
-                                   eval "$(ai-usage init zsh)"
-  ai-usage version                 current version, and check for a newer one (--version only prints it, offline)
+  aub init zsh|bash|fish           print the command that loads the shell functions and Tab completion:
+                                   eval "$(aub init zsh)"
+  aub version                      current version, and check for a newer one (--version only prints it, offline)
 
-Opening a tool (the shell functions claude-as, codex-alt, ai-auto… call these; tool = claude, codex, agy):
-  ai-usage as <tool> <account> [args]   open with that account                        <tool>-as
-  ai-usage alt <tool> [args]            open with the account after the current one   <tool>-alt
-  ai-usage auto <tool|all> [args]       pick an account by remaining quota;           <tool>-auto, ai-auto
-                                        all = compare every tool
-  ai-usage native <tool> [args]         open with the native login (claude, codex)
-  ai-usage add <tool> <name>            add an account                                <tool>-add
+Opening a tool (tool = claude, codex, agy):                                            older name
+  aub as <tool> <account> [args]   open with that account                            <tool>-as
+  aub alt <tool> [args]            open with the account after the current one       <tool>-alt
+  aub auto [tool] [args]           pick an account by remaining quota;               <tool>-auto, ai-auto
+                                   without a tool: compare every tool
+  aub native <tool> [args]         open with the native login (claude, codex)
+  aub add <tool> <name>            add an account                                    <tool>-add
+  aub rename <tool> <old> <new>    rename an account (login, config, logs)           <tool>-rename
 
-Table: ▶ current account   ★ the account that tool's *-auto would pick   ┃ time elapsed in the window
+aub is the short name of ai-usage; they are the same program. The older names (claude-as, codex-alt, ai-auto…)
+are shell functions and keep working.
+
+Table: ▶ current account   ★ the account auto would pick for that tool   ┃ time elapsed in the window
 Colours: blue = fine   orange = using quota faster than time passes   red = 90% or more used
 
 The statusline never goes online: the current account's usage comes from the data Claude Code passes in (and is
 written to the shared cache, so the menu bar app and claude-usage need not query that account); other accounts are
 read from the cache. The current account's name comes from the environment variable AI_USAGE_ACCOUNT (set by
-claude / claude-as / claude-alt / claude-auto); without it (for example when the claude binary is run directly) the
-name is followed by "?" and nothing is written to the cache or the log.
+aub as / alt / auto, claude-as and the others, and the claude function); without it (for example when the claude
+binary is run directly) the name is followed by "?" and nothing is written to the cache or the log.
 
 The token log (Claude Code, Codex and Antigravity) is read from the session files those tools keep on this
 computer (~/.claude/projects, ~/.codex/sessions, ~/.gemini/antigravity-cli/conversations). Only model names and
 token counts are taken, added up per day in ~/.local/state/ai-usage/tokens.db; the conversations themselves are not
 read and nothing goes online. The tools delete old session files themselves, so the status line, the launchers,
-ai-usage and the menu bar app read them as they go (in the background at most every 5 minutes). The API price is
+aub and the menu bar app read them as they go (in the background at most every 5 minutes). The API price is
 an estimate from the public price lists; a subscription is not billed this way. Antigravity is experimental: the
 format of its files is undocumented, the account is worked out from the log of each of its runs (it keeps those
 only for a while, so older usage is listed as "unknown"), and it records no cache-write tokens.
 
 Top-level keys you can add to ~/.config/ai-usage/config.json:
   "auto": { "tools": ["claude", "codex"], "weights": { "claude": 2 } }
-      for ai-auto. tools = which tools take part (default: every installed one; earlier wins a tie);
+      for aub auto. tools = which tools take part (default: every installed one; earlier wins a tie);
       weights = a multiplier for that tool's scores (default 1)
   "lang": "zh" or "en"
       interface language. Default: follow the system language (Chinese in a Chinese locale, English otherwise);
       the environment variable AI_USAGE_LANG takes precedence
   "update_check": false
-      do not check for new versions automatically (normally GitHub is asked for the version number at most once
-      a day, and a line is added after tables when a newer one exists); AI_USAGE_NO_UPDATE_CHECK=1 works too
+      do not check for new versions automatically and do not ask to update (normally GitHub is asked for the
+      version number at most once a day; when a newer one exists, "Update now? [Y/n]" is asked after a table or
+      before a tool is opened; after an n only a line is shown for the rest of the day);
+      AI_USAGE_NO_UPDATE_CHECK=1 works too
   "token_log": false
-      do not record token usage in the background (ai-usage tokens still reads it when run);
+      do not record token usage in the background (aub tokens still reads it when run);
       AI_USAGE_NO_TOKEN_LOG=1 works too
   "prices": { "model-name": { "in": 3, "out": 15, "cache_read": 0.3, "cache_write": 3.75, "cache_write_1h": 6 } }
-      add or replace the API price of a model (USD per million tokens), used by ai-usage tokens.
+      add or replace the API price of a model (USD per million tokens), used by aub tokens.
       in and out are required; cache_read and cache_write default to the input price, cache_write_1h to cache_write
 """)
 
@@ -315,7 +324,7 @@ def choose(a):
     if "--tools" in a:                                 # 只在這幾個工具裡選
         i = a.index("--tools")
         only = a[i + 1].split(",") if i + 1 < len(a) else sys.exit(
-            tr("用法：ai-usage pick --tools claude,codex", "Usage: ai-usage pick --tools claude,codex"))
+            tr(f"用法：{SELF} pick --tools claude,codex", f"Usage: {SELF} pick --tools claude,codex"))
         want = [t for t in want if t in only]
     tools = [t for i, t in enumerate(want) if t in known and t not in want[:i]]
     missing = [t for t in tools if not launchable(t)]
@@ -438,7 +447,7 @@ def table(data):
                 rows.append(lead + name + " " * max(1, w - vis)
                             + cell(g.get("h5"), SPAN["h5"], now, none) + gap + cell(g.get("d7"), SPAN["d7"], now) + tail)
     rows.append("")
-    rows.append(paint(DIM, tr("▶ 目前帳號  ★ *-auto 會選  ┃ 時間進度  ", "▶ current  ★ *-auto pick  ┃ time elapsed  "))
+    rows.append(paint(DIM, tr("▶ 目前帳號  ★ auto 會選  ┃ 時間進度  ", "▶ current  ★ auto pick  ┃ time elapsed  "))
                 + paint(BLUE, tr("藍", "blue")) + paint(DIM, tr(" 正常 ", " fine  "))
                 + paint(ORANGE, tr("橘", "orange")) + paint(DIM, tr(" 用得比時間快 ", " ahead of time  "))
                 + paint(RED, tr("紅", "red")) + paint(DIM, " ≥90%"))
@@ -568,8 +577,9 @@ def install_statusline(remove=False):
     except ValueError:
         sys.exit(tr(f"{SETTINGS} 不是合法 JSON，未修改", f"{SETTINGS} is not valid JSON; nothing was changed"))
     cur = (st.get("statusLine") or {}).get("command", "")
-    # 用 PATH 上的路徑（Homebrew 的 Cellar 路徑升級後會變）
-    mine = shlex.quote(shutil.which("ai-usage") or os.path.realpath(sys.argv[0])) + " statusline"
+    # 用 PATH 上的路徑（Homebrew 的 Cellar 路徑升級後會變）。一律寫 ai-usage，用 aub 執行時也是：移除時靠這個名字認
+    mine = shlex.quote(shutil.which("ai-usage")
+                       or os.path.join(os.path.dirname(os.path.realpath(sys.argv[0])), "ai-usage")) + " statusline"
     ours = "ai-usage" in cur and " statusline" in cur
     if remove:
         if not ours:
@@ -674,8 +684,9 @@ def statusline(argv):
             if sc is not None:
                 cand.append((sc, n))
         if cand:
-            parts.append(paint(ORANGE, tr(f"額度快用完 → /exit 後 claude-auto -c（{max(cand)[1]}）",
-                                          f"quota almost used up → /exit, then claude-auto -c ({max(cand)[1]})")))
+            auto = "aub auto claude" if shutil.which("aub") else "claude-auto"      # 後者要載入 shell 函式才有
+            parts.append(paint(ORANGE, tr(f"額度快用完 → /exit 後 {auto} -c（{max(cand)[1]}）",
+                                          f"quota almost used up → /exit, then {auto} -c ({max(cand)[1]})")))
         else:
             parts.append(paint(RED, tr("所有帳號額度都快用完", "every account is almost out of quota")))
     print(paint(DIM, " │ ").join(parts))
@@ -788,7 +799,7 @@ def shell_dir():
 def init(a):
     sh = a[0] if a else os.path.basename(os.environ.get("SHELL", "zsh"))
     if sh not in ("zsh", "bash", "fish"):
-        sys.exit(tr("用法：ai-usage init zsh|bash|fish", "Usage: ai-usage init zsh|bash|fish"))
+        sys.exit(tr(f"用法：{SELF} init zsh|bash|fish", f"Usage: {SELF} init zsh|bash|fish"))
     import shlex
     print(f"source {shlex.quote(os.path.join(shell_dir(), 'ai-usage.' + sh))}")
 
@@ -797,13 +808,13 @@ def init(a):
 def main():
     a = sys.argv[1:]
     cmd = a[0] if a and not a[0].startswith("-") else "table"
-    if cmd in ("as", "alt", "auto", "native", "add"):  # 後面的參數是給工具的（包括 --help），所以最先處理
+    if cmd in ("as", "alt", "auto", "native", "add", "rename"):  # 後面的參數是給工具的（包括 --help），所以最先處理
         from . import launch
         return launch.main(cmd, a[1:])
     if cmd in ("help", "-h", "--help") or "-h" in a or "--help" in a:
         return print(HELP)
     if a and a[0] in ("--version", "-V"):
-        return print(f"ai-usage {__version__}")
+        return print(f"{SELF} {__version__}")
     if cmd == "version":
         sys.exit(update.report())
     if cmd == "statusline":
@@ -833,14 +844,13 @@ def main():
         print(json.dumps(data, ensure_ascii=False))
         return token_log()
     with ThreadPoolExecutor(1) as ex:                  # 查新版和查用量同時跑，不多等
-        note = ex.submit(update.notice)
+        newer = ex.submit(update.pending)
         data = fetch(fresh="--fresh" in a)
     save_overview(data)
     print(table(data))
-    if note.result():
-        sys.stdout.flush()
-        print(paint(ORANGE, "↑ " + note.result()), file=sys.stderr)
     token_log()
+    if newer.result():
+        update.show(newer.result(), lambda s: paint(ORANGE, s))
 
 
 if __name__ == "__main__":     # python -m ai_usage_bar.cli（背景更新用）

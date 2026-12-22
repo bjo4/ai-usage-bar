@@ -10,7 +10,7 @@ import base64, json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-from .common import (HOME, bar, check_name, config, curl, load_config_file, log_usage, ordered, pad, rank,
+from .common import (HOME, bar, check_name, cmd, config, curl, load_config_file, log_usage, ordered, pad, rank,
                      rename_shared, score_account, tr, weight)
 
 HELP = tr("""列出每個 Codex 帳號的 5 小時 / 7 天使用量，或挑出最佳帳號。
@@ -91,7 +91,8 @@ def query(name):
     try:
         tok = json.load(open(f"{home_of(name)}/auth.json"))["tokens"]
     except Exception:
-        return {"error": tr(f"尚未登入（codex-as {name} login）", f"Not signed in (run codex-as {name} login)")}
+        return {"error": tr(f"尚未登入（{cmd('as', 'codex')} {name} login）",
+                            f"Not signed in (run {cmd('as', 'codex')} {name} login)")}
     out, _ = curl(["-w", "\n%{http_code}", "https://chatgpt.com/backend-api/wham/usage"],
                   {"Authorization": f"Bearer {tok['access_token']}",
                    "ChatGPT-Account-Id": str(tok.get("account_id", "")), "User-Agent": "codex-cli"}, timeout=20)

@@ -6,7 +6,7 @@
 English | [繁體中文](README.zh-TW.md)
 
 Use several **Claude Code**, **Codex** and **Antigravity CLI (agy)** accounts side by side. A macOS menu bar
-app and a set of terminal commands (macOS, Linux, WSL) show the 5-hour and weekly quota of every account, and
+app and a terminal command, `aub` (macOS, Linux, WSL), show the 5-hour and weekly quota of every account, and
 one command reopens the tool with another account when the current one runs out, continuing the same
 conversation.
 
@@ -21,7 +21,7 @@ conversation.
   weekly).
 - The panel lists every account: 5-hour and weekly usage and the time until each resets. A white line marks
   how much of the window has passed; the bar turns orange when quota is being used faster than time passes.
-- Marks the account "in use" and the "suggested" one (same scoring as `*-auto`). Hover over an account to
+- Marks the account "in use" and the "suggested" one (same scoring as `aub auto`). Hover over an account to
   open it in a terminal.
 - The last row of the panel is token usage: what today's and the last 7 days' usage would cost at API
   prices. Click it for today / 7 days / 30 days per tool and account, and click an account for its models.
@@ -31,25 +31,34 @@ conversation.
 
 **Commands (zsh, bash, fish)**
 
+One command, `aub` (short for AI Usage Bar). `<tool>` is `claude`, `codex` or `agy` (agy: macOS only).
+
 | Command | What it does |
 |---|---|
-| `ai-usage` | One table with every account of all three tools: usage bars, time elapsed, suggested account (`--json`, `--fresh`) |
-| `ai-usage watch [seconds]` | The same table, kept up to date in the terminal (every 60 s by default) |
-| `ai-usage statusline --install` | Shows the current account and the other accounts in Claude Code's status line |
-| `ai-usage line` | One-line summary for tmux / Starship / p10k (`--tmux`, `--ansi`) |
-| `ai-usage log` | Usage history: one curve per account (`--raw` lists records, `--csv` exports) |
-| `ai-usage tokens` | Token log: tokens used per account and model, and the cost at API prices (`--daily`, `--all`, `--json`, `--csv`) |
-| `ai-usage version` | The installed version, and whether a newer one exists (see [Updating](#updating)) |
-| `ai-auto [args]` | Compares the accounts of all three tools and opens the best one (see [Across tools](#across-tools-ai-auto)) |
-| `ai-usage pick` | Shows what `ai-auto` would open and every account's score, without opening anything |
-| `claude-as <account> [args]` | Opens Claude Code with that account, for example `claude-as work -c` |
-| `claude-alt [args]` | Opens with the account after the current one (out of quota: `/exit`, then `claude-alt -c`) |
-| `claude-auto [args]` | Picks the account by remaining quota and reset time |
-| `claude-usage` | Usage of every Claude account (`--json`, `--pick`, `--fresh`) |
-| `claude-add <name>` | Adds an account (paste the token that `claude setup-token` prints) |
-| `claude-rename <old> <new>` | Renames an account; login, config and usage history move together (see [Renaming an account](#renaming-an-account)) |
-| `codex-as / codex-alt / codex-auto / codex-usage / codex-add / codex-rename` | The same for Codex |
-| `agy-as / agy-alt / agy-auto / agy-usage / agy-add / agy-rename` | The same for Antigravity CLI (macOS only) |
+| `aub` | One table with every account of all three tools: usage bars, time elapsed, suggested account (`--json`, `--fresh`) |
+| `aub as <tool> <account> [args]` | Opens the tool with that account, for example `aub as claude work -c` |
+| `aub alt <tool> [args]` | Opens with the account after the current one (out of quota: `/exit`, then `aub alt claude -c`) |
+| `aub auto <tool> [args]` | Picks the account by remaining quota and reset time |
+| `aub auto [args]` | Without a tool: compares the accounts of all three tools and opens the best one (see [Across tools](#across-tools-aub-auto)) |
+| `aub pick` | Shows what `aub auto` would open and every account's score, without opening anything |
+| `aub add <tool> <name>` | Adds an account (Claude: paste the token that `claude setup-token` prints; the others: sign in) |
+| `aub rename <tool> <old> <new>` | Renames an account; login, config and usage history move together (see [Renaming an account](#renaming-an-account)) |
+| `aub watch [seconds]` | The table, kept up to date in the terminal (every 60 s by default) |
+| `aub tokens` | Token log: tokens used per account and model, and the cost at API prices (`--daily`, `--all`, `--json`, `--csv`) |
+| `aub log` | Usage history: one curve per account (`--raw` lists records, `--csv` exports) |
+| `aub statusline --install` | Shows the current account and the other accounts in Claude Code's status line |
+| `aub line` | One-line summary for tmux / Starship / p10k (`--tmux`, `--ansi`) |
+| `aub version` | The installed version, and whether a newer one exists (see [Updating](#updating)) |
+
+`aub` came with version 1.9.0. The older names do the same and keep working:
+
+| Older name | Same as |
+|---|---|
+| `ai-usage …` | `aub …` (the same program) |
+| `claude-as`, `claude-alt`, `claude-auto`, `claude-add`, `claude-rename` | `aub as claude`, `aub alt claude`, `aub auto claude`, `aub add claude`, `aub rename claude` |
+| `codex-as` …, `agy-as` … | The same with `codex` and `agy` |
+| `ai-auto` | `aub auto` |
+| `claude-usage`, `codex-usage`, `agy-usage` | One tool only: usage of every account (`--json`, `--pick`) |
 
 ## Install
 
@@ -75,7 +84,8 @@ brew install bjo4/tap/ai-usage-bar        # commands and shell functions
 brew install --cask bjo4/tap/ai-usage     # menu bar app
 ```
 
-Then load the shell functions (see [Shell functions](#shell-functions-zsh-bash-fish)).
+`aub` works right away. For Tab completion and the older names, load the shell functions (see
+[Shell functions](#shell-functions-zsh-bash-fish)).
 
 ### 3. The app only
 
@@ -94,13 +104,13 @@ then load the shell functions:
 
 ```bash
 uv tool install ai-usage-bar                       # or: pipx install ai-usage-bar
-echo 'eval "$(ai-usage init bash)"' >> ~/.bashrc
+echo 'eval "$(aub init bash)"' >> ~/.bashrc
 ```
 
-Claude Code and Codex are supported (`claude-as`, `codex-alt`…, `ai-usage`, the status line, the usage
-history). Switching Antigravity accounts works on macOS only for now.
+Claude Code and Codex are supported (switching accounts, the table, the status line, the usage history, the token
+log). Switching Antigravity accounts works on macOS only for now.
 The native Claude login is read from `~/.claude/.credentials.json`; tokens of accounts added with
-`claude-add` are kept in `~/.config/ai-usage/tokens/` (mode 600, the same way Claude Code stores its login on
+`aub add claude` are kept in `~/.config/ai-usage/tokens/` (mode 600, the same way Claude Code stores its login on
 Linux). This method also works on macOS if you only want the commands.
 
 ### 5. From source
@@ -112,25 +122,38 @@ git clone https://github.com/bjo4/ai-usage-bar.git ~/Projects/ai-usage-bar
 
 ### Shell functions (zsh, bash, fish)
 
-`claude-as`, `codex-alt`, `ai-auto` and the others are shell functions. The one-line installer adds them to
-`~/.zshrc` for you; otherwise add one line to your shell's start-up file:
+`aub` is an ordinary command and needs nothing else. The shell functions add three things: Tab completion
+(subcommands, tools, account names), the older names (`claude-as`, `codex-alt`, `ai-auto`…), and a `claude` and
+`codex` that remember which account is in use. The buttons of the menu bar app that open an account in a terminal
+need them too. The one-line installer adds them to `~/.zshrc` for you; otherwise add one line to your shell's
+start-up file:
 
 | Shell | Line | File |
 |---|---|---|
-| zsh | `eval "$(ai-usage init zsh)"` | `~/.zshrc` |
-| bash | `eval "$(ai-usage init bash)"` | `~/.bashrc` |
-| fish | `ai-usage init fish \| source` | `~/.config/fish/config.fish` |
+| zsh | `eval "$(aub init zsh)"` | `~/.zshrc` |
+| bash | `eval "$(aub init bash)"` | `~/.bashrc` |
+| fish | `aub init fish \| source` | `~/.config/fish/config.fish` |
 
-The functions only forward to `ai-usage` (`claude-as work -c` runs `ai-usage as claude work -c`), so the
-three shells behave the same, and Tab completes account names.
+The functions only forward to the command (`claude-as work -c` runs `ai-usage as claude work -c`), so the three
+shells behave the same.
 
 ### Updating
 
 You are told when a newer version exists:
 
-- **Commands**: the tables of `ai-usage`, `ai-usage watch`, `claude-usage`, `codex-usage` and `agy-usage` end
-  with a line saying so, with the upgrade command for the way you installed. `ai-usage version` checks on
-  demand.
+- **Commands**: you are asked whether to update, after the table of `aub`, `claude-usage`, `codex-usage` or
+  `agy-usage`, and before `aub as`, `aub auto`, `claude` and the others open a tool:
+
+  ```
+  ↑ Version 1.9.0 is available (you have 1.8.1)
+    Update command: brew update && brew upgrade ai-usage-bar
+    Update now? [Y/n]
+  ```
+
+  Enter or `y` runs that command (the one for the way you installed) and then goes on with what you were doing.
+  After an `n` you are not asked again that day; the tables show a line instead. Ctrl-C cancels everything.
+  Scripts are never held up: the question only appears when a person is at the terminal, and not for uses that
+  end by themselves, such as `claude -p` or `codex exec`. `aub version` checks on demand.
 - **Menu bar app**: a banner at the top of the panel with a Download button. "Check for updates" is in the
   gear menu.
 
@@ -139,13 +162,14 @@ You are told when a newer version exists:
 | One line | run the install line again |
 | Homebrew | `brew upgrade ai-usage-bar`, `brew upgrade --cask ai-usage` |
 | uv / pipx | `uv tool upgrade ai-usage-bar`, `pipx upgrade ai-usage-bar` |
-| Source | `git pull`, then `app/build.sh` for the app |
+| Source | `git pull`, then `app/build.sh` for the app (coming from 1.8.1 or older: `./install.sh --no-app` once, which adds `aub`) |
 
 The check asks GitHub for the version number of the latest release, at most once a day; the request carries no
-account or usage data. Output meant for programs (`--json`, `ai-usage line`, the status line) neither checks
-nor shows the notice. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+account or usage data. Opening a tool never waits for it: that check runs in the background, and the question
+comes the next time. Output meant for programs (`--json`, `aub line`, the status line) neither checks nor
+shows the notice. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
-To turn the automatic check off, put `"update_check": false` at the top level of the config file (commands
+To turn the automatic check and the question off, put `"update_check": false` at the top level of the config file (commands
 and app), or set `AI_USAGE_NO_UPDATE_CHECK=1` (commands only). Checking by hand still works.
 
 ### Uninstalling
@@ -171,8 +195,8 @@ Keychain are kept.
 ```
 
 - `default`: the name this tool gives to the native login (`~/.claude`, `~/.codex`)
-- `order`: the order used by `*-alt` and in lists
-- `weights`: how many times the base plan's quota an account has (Max 5x = 5), so that `*-auto` can compare
+- `order`: the order used by `aub alt` and in lists
+- `weights`: how many times the base plan's quota an account has (Max 5x = 5), so that `aub auto` can compare
   different plans; 1 when missing
 
 Top-level keys (next to `claude` and `codex`):
@@ -181,7 +205,7 @@ Top-level keys (next to `claude` and `codex`):
 - `update_check`: `false` stops the automatic check for new versions
 - `token_log`: `false` stops recording token usage in the background and hides the token row in the menu bar
   app; `prices` adds or changes the API price of a model (see Token log under [In the terminal](#in-the-terminal))
-- `auto`: how `ai-auto` chooses (see [Across tools](#across-tools-ai-auto)); by default every installed tool
+- `auto`: how `aub auto` chooses (see [Across tools](#across-tools-aub-auto)); by default every installed tool
   takes part with no extra weight
 
 ### Language
@@ -196,7 +220,7 @@ app, or set the environment variable `AI_USAGE_LANG`, which wins over the config
 ### Renaming an account
 
 ```zsh
-claude-rename work team      # codex-rename and agy-rename work the same way
+aub rename claude work team      # codex and agy work the same way
 ```
 
 An account's name is stored in more places than the config file, so rename with the command instead of
@@ -205,8 +229,8 @@ editing the file. The command changes all of these together:
 - the login: the Keychain item or token file (Claude, Antigravity), the directory under `~/.codex-accounts/`
   (Codex)
 - `default` / `order` / `weights` in the config file
-- the usage cache and the usage history (the curve in `ai-usage log` continues instead of splitting in two)
-- the token log (`ai-usage tokens` shows the account's earlier usage under the new name)
+- the usage cache and the usage history (the curve in `aub log` continues instead of splitting in two)
+- the token log (`aub tokens` shows the account's earlier usage under the new name)
 
 The native login can be renamed too (only `default` changes). Names may contain letters, digits and `. _ -`.
 
@@ -216,12 +240,12 @@ The native login can be renamed too (only `default` changes). Names may contain 
 
 ## In the terminal
 
-Everything the app shows is also available from the commands (install method 1 with `--no-app`, or only the
+Everything the app shows is also available from `aub` (install method 1 with `--no-app`, or only the
 `ai-usage-bar` formula).
 
 ```zsh
-ai-usage                 # every account of every tool in one table
-ai-usage watch           # keeps updating; Ctrl-C to quit
+aub                 # every account of every tool in one table
+aub watch           # keeps updating; Ctrl-C to quit
 ```
 
 ```
@@ -233,43 +257,43 @@ Codex
   ★ personal      ━──────┃──────   5% 2h29m     ━━━━━━─────┃──  40% 1d5h     plus
     work          ━──────┃──────   5% 2h29m     ━━━━━━━━━┃━━━━  99% 2d1h     plus
 
-▶ current  ★ *-auto pick  ┃ time elapsed  blue fine  orange ahead of time  red ≥90%
+▶ current  ★ auto pick  ┃ time elapsed  blue fine  orange ahead of time  red ≥90%
 ```
 
-▶ is the account in use and ★ the one `*-auto` would pick. The ┃ on a bar shows how much of the window has
+▶ is the account in use and ★ the one `aub auto` would pick. The ┃ on a bar shows how much of the window has
 passed. Blue is fine, orange means quota is being used faster than time passes, red means 90% or more is
 used, the same as in the app. The percentage is how much is used; the time is how long until the reset.
 
 **Claude Code status line**
 
 ```zsh
-ai-usage statusline --install      # undo: ai-usage statusline --uninstall
+aub statusline --install      # undo: aub statusline --uninstall
 ```
 
 Shows the current account's 5-hour and weekly usage and the other accounts at the bottom of Claude Code. When
-the current account is nearly used up it says which account `claude-auto -c` would move to.
+the current account is nearly used up it says which account `aub auto claude -c` would move to.
 If you already have a statusLine command, it keeps working: its output is shown first.
 The status line never goes online. The current account's numbers come from the data Claude Code passes in,
 and they are written to the shared cache, so the app and `claude-usage` have one account less to query.
-The account's name comes from an environment variable set by `claude`, `claude-as`, `claude-alt` and
-`claude-auto`. When the claude binary is run directly, the name is followed by "?" and nothing is recorded.
+The account's name comes from an environment variable set by `aub as`, `aub alt`, `aub auto` and the `claude`
+shell function. When the claude binary is run directly, the name is followed by "?" and nothing is recorded.
 
 **Usage history**
 
-Every reading (`ai-usage`, `*-usage`, the app, the Claude Code status line) is recorded in
+Every reading (`aub`, `*-usage`, the app, the Claude Code status line) is recorded in
 `~/.local/state/ai-usage/usage-<year>-<month>.jsonl`; while the numbers do not change, at most one record is
 written every 30 minutes.
 
 ```zsh
-ai-usage log                       # weekly usage over the last 7 days and 5-hour usage over the last 24 hours, per account
-ai-usage log --days 30 --tool claude
-ai-usage log --raw                 # every record
-ai-usage log --csv > usage.csv     # export for a spreadsheet
+aub log                       # weekly usage over the last 7 days and 5-hour usage over the last 24 hours, per account
+aub log --days 30 --tool claude
+aub log --raw                 # every record
+aub log --csv > usage.csv     # export for a spreadsheet
 ```
 
 **Token log**
 
-`ai-usage tokens` shows how many tokens each account and each model used, and what that would cost at API
+`aub tokens` shows how many tokens each account and each model used, and what that would cost at API
 prices (Claude Code, Codex and, experimentally, Antigravity). The menu bar app shows it at the bottom of its
 panel.
 
@@ -288,11 +312,11 @@ Total                                 4,268   1.2M        17.7M      874.3M    4
 ```
 
 ```zsh
-ai-usage tokens                       # the last 7 days: tool → account → model
-ai-usage tokens --daily --days 30     # one row per day
-ai-usage tokens --all --tool claude --account work    # --tool: claude, codex or agy
-ai-usage tokens --model opus          # only models whose name contains "opus"
-ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--json for JSON)
+aub tokens                       # the last 7 days: tool → account → model
+aub tokens --daily --days 30     # one row per day
+aub tokens --all --tool claude --account work    # --tool: claude, codex or agy
+aub tokens --model opus          # only models whose name contains "opus"
+aub tokens --csv > tokens.csv    # one row per day, account and model (--json for JSON)
 ```
 
 - **Where the numbers come from.** The tools write the token counts of every request into their own session
@@ -301,7 +325,7 @@ ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--js
   conversation, and nothing is sent anywhere. The sums per day are kept in `~/.local/state/ai-usage/tokens.db`.
 - **Kept up to date in the background.** The tools delete old session files themselves (Claude Code after 30
   days by default), so new usage is read at most every 5 minutes whenever the status line refreshes, a tool is
-  opened with `claude-as` and the other launchers, or `ai-usage` runs, and every 10 minutes while the menu bar
+  opened with `aub as`, `aub alt` or `aub auto`, or the table is shown, and every 10 minutes while the menu bar
   app is open. What was recorded stays after the session files are gone. The first run takes in everything
   the session files still hold.
 - **Every request is counted once**, although the session files repeat it (one line per part of an answer,
@@ -318,8 +342,8 @@ ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--js
   ```
 - **Accounts.** The session files name the account by its ID. It is matched to your account names through
   the native login, the organization ID that comes back with a Claude usage query, the Claude Code status
-  line (`ai-usage statusline --install`) and each Codex account's `auth.json`. Usage that cannot be matched
-  is listed as `unknown`. A Claude conversation continued with another account (`claude-alt -c`) is split
+  line (`aub statusline --install`) and each Codex account's `auth.json`. Usage that cannot be matched
+  is listed as `unknown`. A Claude conversation continued with another account (`aub alt claude -c`) is split
   between the two; a Codex session counts for the account that started it.
 - **Antigravity (experimental).** The format of its conversation files is not documented; how to read them
   was worked out from the data, so a new version of Antigravity may stop this working (anything that cannot be
@@ -337,22 +361,22 @@ ai-usage tokens --csv > tokens.csv    # one row per day, account and model (--js
   (1.7.0 or newer, in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`); without it the row says so.
   Running only the app keeps the log up to date as well.
 - **Turning it off.** `"token_log": false` at the top level of the config file, or `AI_USAGE_NO_TOKEN_LOG=1`,
-  stops the background reading and hides the row in the menu bar app. `ai-usage tokens` still reads the
+  stops the background reading and hides the row in the menu bar app. `aub tokens` still reads the
   session files when you run it.
 
 **tmux / Starship / p10k**
 
-`ai-usage line` prints a one-line summary: for each tool, the current account's 5-hour and weekly usage in
+`aub line` prints a one-line summary: for each tool, the current account's 5-hour and weekly usage in
 percent (cached for 2 minutes), for example `Claude 27·18%  Codex 0·14%  Gemini 0·10%`.
 
 ```tmux
-set -g status-right '#(ai-usage line --tmux)'
+set -g status-right '#(aub line --tmux)'
 ```
 
 ```toml
 # ~/.config/starship.toml
 [custom.ai_usage]
-command = "ai-usage line"
+command = "aub line"
 when = true
 ```
 
@@ -365,17 +389,17 @@ when = true
 | Antigravity CLI | agy has a single login (Keychain item `gemini`), so switching means replacing it; each account's copy is kept as `agy-token-<name>`. **Only one account can be in use at a time** | `agy usage` (current account only; the other accounts show their last record) |
 
 - Claude results are cached in `~/.cache/ai-usage/claude-usage.json`, shared by the app, the commands and the
-  status line, and reused for up to 10 minutes (1 minute for the `claude-usage` table, 2 for `*-auto`).
+  status line, and reused for up to 10 minutes (1 minute for the `claude-usage` table, 2 for `aub auto`).
 - When new Claude numbers cannot be had, the last ones stay on screen with the reason next to them. After an
   HTTP 429 nothing is queried for as long as the server's `retry-after` header says (15 minutes when there is
   none; never less than 1 minute or more than 6 hours). The native login's token is renewed only by Claude
   Code: once it has expired no query is sent, and the table says to start `claude` with that account once.
   The stored login is only ever read.
 - A Claude plan without a 5-hour limit (the answer carries weekly numbers only) is shown as
-  `no 5-hour limit`. For `*-auto` its 5-hour window counts as unused. What Claude Code gives the status
+  `no 5-hour limit`. For `aub auto` its 5-hour window counts as unused. What Claude Code gives the status
   line cannot tell such a plan from a 5-hour window that has not started, so an account that is in use
   is queried once to find out; the answer is kept from then on.
-- The Antigravity result is reused for 2 minutes. `ai-usage --fresh`, `claude-usage --fresh` and
+- The Antigravity result is reused for 2 minutes. `aub --fresh`, `claude-usage --fresh` and
   `agy-usage --fresh` skip the caches. Codex is asked every time.
 - Accounts are queried at the same time, and no lock is held while a request is on the network, so the app,
   the commands and the status line do not hold each other up. When two of them need the same Claude account
@@ -384,7 +408,7 @@ when = true
 - Every request goes through the system's `curl` (so the system certificate store is used and a corporate CA
   works). Tokens are passed to curl on stdin; they never appear on a command line or in a log.
 
-### Picking an account automatically (`*-auto` and the "suggested" mark)
+### Picking an account automatically (`aub auto` and the "suggested" mark)
 
 Weekly quota that is not used before the reset is lost, so the account with the largest
 `weekly quota left ÷ hours until the weekly reset × plan weight` goes first. When less than 40% of the 5-hour
@@ -393,16 +417,16 @@ window is left, the score is reduced in proportion. Accounts with less than 3% o
 reports as limited (`rejected` for Claude, `limit_reached` for Codex). Claude's `allowed_warning` only means
 "close to a limit": such an account is scored by its numbers like any other.
 
-### Across tools (`ai-auto`)
+### Across tools (`aub auto`)
 
-`claude-auto`, `codex-auto` and `agy-auto` each choose among the accounts of one tool. `ai-auto` puts the
-accounts of all three tools together, compares them with the same score and opens the highest one (it runs
-`<tool>-as <account>` for you). So it may open Codex while Claude still has quota: Codex's week may be about
+`aub auto claude`, `aub auto codex` and `aub auto agy` each choose among the accounts of one tool. `aub auto`
+without a tool puts the accounts of all three tools together, compares them with the same score and opens the highest one (it runs
+`aub as <tool> <account>` for you). So it may open Codex while Claude still has quota: Codex's week may be about
 to reset with more left.
 
 ```zsh
-ai-usage pick      # only show who would be picked: every account's score and the reason
-ai-auto            # open it
+aub pick      # only show who would be picked: every account's score and the reason
+aub auto      # open it
 ```
 
 ```
@@ -410,7 +434,7 @@ ai-auto            # open it
    2.00  Codex        personal  ×1  weekly 60% left, resets in 30h; 5h 95% left
    0.50  Claude Code  personal  ×1  weekly 50% left, resets in 100h; 5h 90% left
     ✗    Codex        work      weekly 1% left, resets in 50h
-→ using claude-as work
+→ using aub as claude work
 ```
 
 How scores of different tools compare can be adjusted with the top-level `auto` key in the config file:
@@ -428,9 +452,9 @@ Details:
 
 - Arguments are passed as they are to the tool that wins, but the tools take different arguments (continue a
   conversation: `-c` for `claude` and `agy`, `resume --last` for `codex`). When you need arguments, look at
-  `ai-usage pick` first, or use that tool's `*-auto`.
+  `aub pick` first, or name the tool: `aub auto codex resume --last`.
 - Antigravity can only be signed in to one account at a time: while an agy is running, only the signed-in
-  account takes part. Which quota is looked at is the same as for `agy-auto` (Gemini by default,
+  account takes part. Which quota is looked at is the same as for `aub auto agy` (Gemini by default,
   `AGY_FAMILY=claude` for Claude / GPT).
 - On Linux and WSL the choice is between Claude Code and Codex.
 

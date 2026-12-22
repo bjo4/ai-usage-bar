@@ -1,6 +1,10 @@
 # ai-usage-bar: several Claude Code / Codex / Antigravity CLI accounts side by side (bash).
-# Load:  eval "$(ai-usage init bash)"   (put it in ~/.bashrc)
+# Load:  eval "$(aub init bash)"   (put it in ~/.bashrc)
 #
+#   aub                          every account of every tool in one table (aub is short for ai-usage)
+#   aub as|alt|auto|add|rename   open a tool with an account, add and rename accounts: aub --help
+#
+# The older names, which do the same (tool = claude, codex, agy):
 #   <tool>-as <account> [args]   open the tool with that account, e.g. claude-as work -c
 #   <tool>-alt [args]            open with the account after the current one
 #                                (out of quota: /exit, then claude-alt -c continues the conversation)
@@ -10,10 +14,13 @@
 #   <tool>-rename <old> <new>    rename an account (login, config and usage log move together)
 #   ai-auto [args]               compare the accounts of every tool and open the best one
 #   ai-usage [watch]             every account of every tool in one table
-# tool = claude, codex, agy (agy: macOS only).   Accounts, order, plan weights: ~/.config/ai-usage/config.json
+# agy: macOS only.   Accounts, order, plan weights: ~/.config/ai-usage/config.json
 #
 # The logic lives in `ai-usage` (Python); these functions only forward to it, so zsh, bash and fish
 # behave the same. 邏輯都在 ai-usage（Python）裡，這些函式只是轉呼叫。
+
+# Installed before `aub` existed and updated with git pull: there is no link to it yet.
+command -v aub >/dev/null 2>&1 || aub() { command ai-usage "$@"; }
 
 # `claude` and `codex` go through ai-usage as well, so the account in use is recorded.
 # If ai-usage is no longer installed they fall back to the real command.
@@ -54,3 +61,22 @@ _aiu_agy()    { _aiu_complete "command agy-account list --names"; }
 complete -F _aiu_claude claude-as claude-rename
 complete -F _aiu_codex codex-as codex-rename
 complete -F _aiu_agy agy-as agy-rename
+_aiu_main() {
+  local list=""
+  COMPREPLY=()
+  case $COMP_CWORD in
+    1) list="as alt auto add rename pick watch line log tokens statusline init version help" ;;
+    2) case ${COMP_WORDS[1]} in
+         as|alt|auto|add|rename) list="claude codex agy" ;;
+         native) list="claude codex" ;;
+         init) list="zsh bash fish" ;;
+       esac ;;
+    3) case ${COMP_WORDS[1]}:${COMP_WORDS[2]} in
+         as:claude|rename:claude) list="$(command claude-usage --list 2>/dev/null)" ;;
+         as:codex|rename:codex) list="$(command codex-usage --list 2>/dev/null)" ;;
+         as:agy|rename:agy) list="$(command agy-account list --names 2>/dev/null)" ;;
+       esac ;;
+  esac
+  [ -z "$list" ] || COMPREPLY=($(compgen -W "$list" -- "${COMP_WORDS[COMP_CWORD]}"))
+}
+complete -F _aiu_main aub ai-usage

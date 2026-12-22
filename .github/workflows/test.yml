@@ -80,4 +80,5 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           test "$(venv/bin/ai-usage --version)" = "ai-usage $(cat "$GITHUB_WORKSPACE/VERSION")"
+          test "$(venv/bin/aub --version)" = "aub $(cat "$GITHUB_WORKSPACE/VERSION")"
           AI_USAGE_TEST_BIN="$RUNNER_TEMP/venv/bin" bash "$GITHUB_WORKSPACE/tests/e2e/launch.sh" bash

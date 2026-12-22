@@ -4,6 +4,23 @@ What changed in each release, newest first. Dates are YYYY-MM-DD. How to upgrade
 
 <!-- One line per item: GitHub shows line breaks inside release notes as they are, and scripts/release.sh copies the section of the version being released into the release notes. -->
 
+## 1.9.0 — 2026-12-22
+
+### Added
+- **`aub`: one short command for everything.** `aub` (AI Usage Bar) is the same program as `ai-usage`, and the tools are now opened through it as well: `aub as claude work -c`, `aub alt codex`, `aub auto claude`, `aub add claude work`, `aub rename claude work team`; `aub auto` without a tool compares every tool, like `ai-auto`. It is an ordinary command, so it works in scripts and without loading the shell functions. With them, Tab completes subcommands, tools and account names in zsh, bash and fish.
+- **"Update now? [Y/n]"** When a newer version exists, the commands now ask whether to update instead of only printing the command: after the tables of `aub`, `claude-usage`, `codex-usage` and `agy-usage`, in `aub version`, and before `aub as`, `aub auto`, `claude`, `claude-as` and the others open a tool. Enter runs the update command for the way you installed, checks that the version really changed, and goes on with what you were doing.
+- After an `n` the same version is not asked about again that day. Nobody is asked without a terminal, in the background, on CI, or for uses that end by themselves (`claude -p`, `codex exec`, `--json`…). `"update_check": false` and `AI_USAGE_NO_UPDATE_CHECK=1` turn the question off together with the check.
+
+### Changed
+- Opening a tool now also checks for a newer version, in the background and at most once a day like the tables; it never waits for the answer.
+- The update command for a git clone is `git pull --ff-only`, for Homebrew `brew update && brew upgrade ai-usage-bar`, and the one-line installer is run with `--no-app` when the menu bar app is not in `~/Applications`.
+- The help and the README use `aub`. When it is installed, the status line suggests `aub auto claude -c` instead of `claude-auto -c`.
+
+### Notes
+- Every older name keeps working as before: `ai-usage`, `claude-as`, `codex-alt`, `agy-auto`, `ai-auto`, `claude-usage` and the others.
+- The question appears from this version on, so updating to 1.9.0 itself still takes the update command once.
+- Installed from a git clone: `git pull` does not add the new command. Run `./install.sh --no-app` once; until then the shell functions provide `aub`.
+
 ## 1.8.1 — 2026-12-22
 
 ### Added

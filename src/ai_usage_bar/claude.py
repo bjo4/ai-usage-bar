@@ -11,7 +11,7 @@ import fcntl, json, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-from .common import (CACHE_DIR, CLAUDE_DIR, bar, check_name, claude_native_login, config, curl, load_config_file,
+from .common import (CACHE_DIR, CLAUDE_DIR, bar, check_name, claude_native_login, cmd, config, curl, load_config_file,
                      log_usage, note_rename, ordered, pad, rank, rename_shared, score_account, secret_delete,
                      secret_get, secret_list, secret_set, status_blocks, tr, weight, write_json)
 
@@ -102,8 +102,8 @@ def backoff(retry_after):
 def stale_reason(name, stale):
     """沿用舊數字的原因（cached() 結果裡的 stale）→ 給人看的說明。"""
     if stale == "expired":
-        return tr(f"登入的 token 過期了，執行 claude-as {name} 一次就會更新",
-                  f"login token expired; run claude-as {name} once to renew it")
+        return tr(f"登入的 token 過期了，執行 {cmd('as', 'claude')} {name} 一次就會更新",
+                  f"login token expired; run {cmd('as', 'claude')} {name} once to renew it")
     if stale == "429":
         return tr("HTTP 429，晚點再查", "HTTP 429, will ask again later")
     return None
@@ -155,8 +155,8 @@ def personal():
 def probe(name):
     token = secret_get(f"claude-token-{name}")
     if not token:
-        return {"error": tr(f"沒有 claude-token-{name}（claude-add {name}）",
-                            f"No claude-token-{name} (run claude-add {name})")}
+        return {"error": tr(f"沒有 claude-token-{name}（{cmd('add', 'claude')} {name}）",
+                            f"No claude-token-{name} (run {cmd('add', 'claude')} {name})")}
     payload = json.dumps({"model": PROBE_MODEL, "max_tokens": 1,
                           "system": "You are Claude Code, Anthropic's official CLI for Claude.",
                           "messages": [{"role": "user", "content": "hi"}]})

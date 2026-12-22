@@ -75,7 +75,7 @@ brew install --cask bjo4/tap/ai-usage     # menu bar app
 **Linux / WSL** (commands only)
 \`\`\`bash
 uv tool install ai-usage-bar      # or: pipx install ai-usage-bar
-echo 'eval "\$(ai-usage init bash)"' >> ~/.bashrc
+echo 'eval "\$(aub init bash)"' >> ~/.bashrc
 \`\`\`
 
 The app needs macOS 14 or later and runs on Apple Silicon and Intel. [All changes](https://github.com/$REPO/blob/main/CHANGELOG.md) · [中文說明](https://github.com/$REPO/blob/main/README.zh-TW.md)

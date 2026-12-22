@@ -1,12 +1,14 @@
 """開啟工具：<工具>-as / -alt / -auto、ai-auto、claude / codex（原生登入）、<工具>-add 的實作。
 
 shell 函式（zsh / bash / fish）只是轉呼叫 `ai-usage as|alt|auto|native|add …`，邏輯都在這裡，
-所以各種 shell 的行為一樣。Claude Code 和 Codex 用 exec 直接換成工具本身（不留一層 Python）；
+所以各種 shell 的行為一樣；直接打 `aub as|alt|auto|native|add|rename …` 也是到這裡。
+Claude Code 和 Codex 用 exec 直接換成工具本身（不留一層 Python）；
 agy 結束後還要記下用量，所以是等它結束。
 """
-import os, signal, subprocess, sys
+import os, re, signal, subprocess, sys
 
-from .common import HOME, IS_MAC, check_name, rank, secret_get, tr
+from . import update
+from .common import HOME, IS_MAC, SELF, check_name, cmd, rank, secret_get, tr
 
 TOOLS = ("claude", "codex", "agy")
 
@@ -81,8 +83,8 @@ def claude_as(name, args):
     else:
         token = secret_get(f"claude-token-{name}")
         if not token:
-            _die(tr(f"找不到帳號 {name}（claude-token-{name}）。新增：claude-add {name}。可用帳號：",
-                    f"No account {name} (claude-token-{name}). Add it with: claude-add {name}. Accounts:"),
+            _die(tr(f"找不到帳號 {name}（claude-token-{name}）。新增：{cmd('add', 'claude')} {name}。可用帳號：",
+                    f"No account {name} (claude-token-{name}). Add it with: {cmd('add', 'claude')} {name}. Accounts:"),
                  *("  " + n for n in claude.discover()))
         env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     _mark(claude, name)
@@ -91,8 +93,8 @@ def claude_as(name, args):
 
 def claude_usage():
     from . import claude
-    _die(tr("用法：claude-as <帳號名> [claude 參數]，例如 claude-as work -c",
-            "Usage: claude-as <account> [claude arguments], e.g. claude-as work -c"),
+    _die(tr(f"用法：{cmd('as', 'claude')} <帳號名> [claude 參數]，例如 {cmd('as', 'claude')} work -c",
+            f"Usage: {cmd('as', 'claude')} <account> [claude arguments], e.g. {cmd('as', 'claude')} work -c"),
          tr(f"可用帳號（目前：{claude.current_name() or '未知'}）：",
             f"Accounts (current: {claude.current_name() or 'unknown'}):"),
          *("  " + n for n in claude.discover()))
@@ -117,8 +119,8 @@ def claude_add(name):
     """新增帳號：把 `claude setup-token` 產生的 token 存起來。"""
     from . import claude
     if not name:
-        _die(tr("用法：claude-add <名稱>（先在瀏覽器登入該帳號，執行 claude setup-token 取得 token）",
-                "Usage: claude-add <name> (sign in to that account in the browser, then run claude setup-token to get a token)"))
+        _die(tr(f"用法：{cmd('add', 'claude')} <名稱>（先在瀏覽器登入該帳號，執行 claude setup-token 取得 token）",
+                f"Usage: {cmd('add', 'claude')} <name> (sign in to that account in the browser, then run claude setup-token to get a token)"))
     check_name(name)
     if sys.stdin.isatty():
         import getpass
@@ -152,7 +154,7 @@ def codex_as(name, args):
     first = args[0] if args else ""
     if not os.path.isdir(directory):
         if first != "login":
-            _die(tr(f"沒有帳號 {name}。新增請用：codex-add {name}", f"No account {name}. Add it with: codex-add {name}"))
+            _die(tr(f"沒有帳號 {name}。新增請用：{cmd('add', 'codex')} {name}", f"No account {name}. Add it with: {cmd('add', 'codex')} {name}"))
         check_name(name)
     codex.sync(directory)
     env = dict(os.environ, CODEX_HOME=directory)
@@ -164,8 +166,8 @@ def codex_as(name, args):
 
 def codex_usage():
     from . import codex
-    _die(tr("用法：codex-as <帳號名> [codex 參數]；新帳號：codex-add <名稱>",
-            "Usage: codex-as <account> [codex arguments]; new account: codex-add <name>"),
+    _die(tr(f"用法：{cmd('as', 'codex')} <帳號名> [codex 參數]；新帳號：{cmd('add', 'codex')} <名稱>",
+            f"Usage: {cmd('as', 'codex')} <account> [codex arguments]; new account: {cmd('add', 'codex')} <name>"),
          tr(f"可用帳號（目前：{codex.current_name() or '未知'}）：",
             f"Accounts (current: {codex.current_name() or 'unknown'}):"),
          *("  " + n for n in codex.discover()))
@@ -188,7 +190,7 @@ def codex_auto(args):
 
 def codex_add(name):
     if not name:
-        _die(tr("用法：codex-add <名稱>（會開啟 codex 的登入流程）", "Usage: codex-add <name> (starts the codex sign-in flow)"))
+        _die(tr(f"用法：{cmd('add', 'codex')} <名稱>（會開啟 codex 的登入流程）", f"Usage: {cmd('add', 'codex')} <name> (starts the codex sign-in flow)"))
     codex_as(name, ["login"])
 
 
@@ -226,8 +228,8 @@ def agy_usage():
     agy = _agy()
     accounts = agy.saved()
     cur = agy.current(accounts)[0]
-    _die(tr("用法：agy-as <帳號名> [agy 參數]；新增帳號：agy-add <名稱>",
-            "Usage: agy-as <account> [agy arguments]; new account: agy-add <name>"),
+    _die(tr(f"用法：{cmd('as', 'agy')} <帳號名> [agy 參數]；新增帳號：{cmd('add', 'agy')} <名稱>",
+            f"Usage: {cmd('as', 'agy')} <account> [agy arguments]; new account: {cmd('add', 'agy')} <name>"),
          *(f"{'▶' if n == cur else ' '} {n:<18}{e or '?'}" for n, e in accounts.items()))
 
 
@@ -235,7 +237,7 @@ def agy_alt(args):
     agy = _agy()
     accounts = agy.saved()
     if not accounts:
-        _die(tr("還沒有存任何帳號；先執行 agy-add <名稱>", "No saved accounts yet; run agy-add <name> first"))
+        _die(tr(f"還沒有存任何帳號；先執行 {cmd('add', 'agy')} <名稱>", f"No saved accounts yet; run {cmd('add', 'agy')} <name> first"))
     agy_as(_next(list(accounts), agy.current(accounts)[0]), args)
 
 
@@ -252,7 +254,7 @@ def agy_add(name):
     """新增帳號：存回目前帳號 → 清空登入 → agy login → 存成 <名稱>；沒完成就還原。"""
     agy = _agy()
     if not name:
-        _die(tr("用法：agy-add <名稱>", "Usage: agy-add <name>"))
+        _die(tr(f"用法：{cmd('add', 'agy')} <名稱>", f"Usage: {cmd('add', 'agy')} <name>"))
     check_name(name)
     prev = agy.current()[0]
     agy.clear()
@@ -286,7 +288,7 @@ def auto_all(args):
     """ai-auto：所有工具的帳號一起比，開分數最高的那個。"""
     from . import cli
     tool, name = cli.choose([])
-    _say(tr(f"→ 使用 {tool}-as {name}", f"→ using {tool}-as {name}"))
+    _say(tr(f"→ 使用 {cmd('as', tool)} {name}", f"→ using {cmd('as', tool)} {name}"))
     AS[tool](name, args)
 
 
@@ -299,22 +301,43 @@ def _token_log():
         pass
 
 
-def main(cmd, a):
-    """cmd：as / alt / auto / native / add；a：後面的參數（第一個是工具）。"""
+def rename(tool, names):
+    """帳號改名：登入資料、設定檔、快取、記錄一起改（各工具的 rename）。"""
+    if len(names) != 2:
+        _die(tr(f"用法：{cmd('rename', tool)} <舊名> <新名>", f"Usage: {cmd('rename', tool)} <old> <new>"))
+    if tool == "agy":
+        return _agy().rename(*names)
+    from . import claude, codex
+    {"claude": claude, "codex": codex}[tool].rename(*names)
+
+
+def _opens_session(args):
+    """工具的參數看起來是要開互動畫面，不是跑完就結束的用法（-p、exec、mcp list…）。
+    單獨一個小寫英文字當作子指令。拿不準就當作不是：只是這次不問要不要更新。"""
+    if {"-p", "--print", "exec", "-h", "--help", "-v", "-V", "--version"} & set(args):
+        return False
+    return not args or args[0] == "resume" or not re.fullmatch(r"[a-z][a-z-]*", args[0])
+
+
+def main(verb, a):
+    """verb：as / alt / auto / native / add / rename；a：後面的參數（第一個是工具）。"""
     tool = a[0] if a else ""
     rest = a[1:]
-    if cmd != "add":
-        _token_log()
-    if cmd == "auto" and tool == "all":
-        return auto_all(rest)
-    table = {"as": AS, "alt": ALT, "auto": AUTO, "native": NATIVE, "add": ADD}[cmd]
+    if verb == "auto" and tool not in ("-h", "--help") and (not tool or tool.startswith("-")):
+        tool, rest = "all", a                          # aub auto [-c …]：沒寫工具 = 所有工具一起比
+    table = {"as": AS, "alt": ALT, "auto": dict(AUTO, all=auto_all), "native": NATIVE, "add": ADD,
+             "rename": dict.fromkeys(TOOLS)}[verb]
     if tool not in table:
-        _die(tr(f"用法：ai-usage {cmd} <{'|'.join(list(table) + (['all'] if cmd == 'auto' else []))}> …",
-                f"Usage: ai-usage {cmd} <{'|'.join(list(table) + (['all'] if cmd == 'auto' else []))}> …"))
-    if cmd == "as":
-        if not rest or rest[0].startswith("-"):        # 忘了寫帳號（例如 claude-as -c）
-            return USAGE[tool]()
+        _die(tr(f"用法：{SELF} {verb} <{'|'.join(table)}> …", f"Usage: {SELF} {verb} <{'|'.join(table)}> …"))
+    if verb == "rename":
+        return rename(tool, rest)
+    if verb == "add":
+        return ADD[tool](rest[0] if rest else "")
+    if verb == "as" and (not rest or rest[0].startswith("-")):      # 忘了寫帳號（例如 claude-as -c）
+        return USAGE[tool]()
+    if _opens_session(rest[1:] if verb == "as" else rest):
+        update.before_launch()                         # 可能用新版重跑這個指令，所以放在最前面
+    _token_log()
+    if verb == "as":
         return AS[tool](rest[0], rest[1:])
-    if cmd == "add":
-        return table[tool](rest[0] if rest else "")
     return table[tool](rest)

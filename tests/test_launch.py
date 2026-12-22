@@ -41,8 +41,8 @@ def run(*args, env=None):
                           capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("args", [["as"], ["as", "nope", "x"], ["alt"], ["alt", "nope"], ["auto"], ["native"],
-                                  ["native", "agy"], ["add"], ["add", "nope", "x"]])
+@pytest.mark.parametrize("args", [["as"], ["as", "nope", "x"], ["alt"], ["alt", "nope"], ["auto", "nope"], ["native"],
+                                  ["native", "agy"], ["add"], ["add", "nope", "x"], ["rename"], ["rename", "nope"]])
 def test_bad_tool_prints_usage(args):
     r = run(*args)
     assert r.returncode == 1 and r.stdout == "" and r.stderr.startswith(f"用法：ai-usage {args[0]} <")
