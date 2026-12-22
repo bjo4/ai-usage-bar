@@ -4,6 +4,11 @@ What changed in each release, newest first. Dates are YYYY-MM-DD. How to upgrade
 
 <!-- One line per item: GitHub shows line breaks inside release notes as they are, and scripts/release.sh copies the section of the version being released into the release notes. -->
 
+## 1.8.1 — 2026-12-22
+
+### Added
+- API prices for Claude Opus 5.6 and Claude Sonnet 5.6 (released 2026-12-21). Usage already in the token log is priced as well; it was listed without an amount until now.
+
 ## 1.8.0 — 2026-12-18
 
 ### Added

@@ -10,8 +10,10 @@ EACH = {"in": M, "cw": M, "cw1h": M, "cr": M, "out": M}      # one million token
 
 
 @pytest.mark.parametrize("model, expected", [
+    ("claude-opus-5-6", 4 + 5 + 8 + 0.20 + 20),
     ("claude-opus-5-5", 4 + 5 + 8 + 0.20 + 20),
     ("claude-fable-5-2", 8 + 10 + 16 + 0.20 + 40),
+    ("claude-sonnet-5-6", 2 + 2.50 + 4 + 0.10 + 10),
     ("claude-sonnet-5-5", 2 + 2.50 + 4 + 0.10 + 10),
     ("claude-haiku-5-5", 0.10 + 0.125 + 0.20 + 0.01 + 0.50),
     ("claude-opus-4-8", 5 + 6.25 + 10 + 0.50 + 25),
@@ -38,9 +40,11 @@ def test_a_realistic_request():
 
 
 def test_fast_mode_doubles_every_kind_on_the_models_that_have_it():
+    assert prices.cost("claude-opus-5-6", "fast", EACH) == pytest.approx(2 * 37.2)
     assert prices.cost("claude-opus-5-5", "fast", EACH) == pytest.approx(2 * 37.2)
     assert prices.cost("claude-fable-5-2", "fast", EACH) == pytest.approx(2 * 74.2)
-    assert prices.cost("claude-sonnet-5-5", "fast", EACH) == pytest.approx(18.6)     # no fast price: standard
+    assert prices.cost("claude-sonnet-5-6", "fast", EACH) == pytest.approx(18.6)     # no fast price: standard
+    assert prices.cost("claude-sonnet-5-5", "fast", EACH) == pytest.approx(18.6)
 
 
 def test_us_only_inference_adds_ten_percent():

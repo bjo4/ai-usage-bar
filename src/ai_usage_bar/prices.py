@@ -3,6 +3,7 @@
 訂閱方案不會被收這筆錢；這只是把用量換算成同一個單位，方便比較不同模型、不同工具用了多少。
 價格取自 platform.claude.com/docs/en/about-claude/pricing、developers.openai.com/api/docs/pricing 與
 ai.google.dev/gemini-api/docs/pricing（Gemini：Antigravity 用的模型，2026-12-18 查的）。
+Anthropic 的部分 2026-12-22 重新核對過（加入 Opus 5.6、Sonnet 5.6，其餘沒有變）。
 表裡沒有的模型（新出的）不估價；可以在設定檔最上層的 "prices" 自己補，見 table()。
 """
 import json, re
@@ -57,6 +58,7 @@ BUILT_IN = {
     "claude-mythos-5-1": _claude(10, 0.25, 50),
     "claude-fable-5": _claude(10, 1, 50),
     "claude-mythos-5": _claude(10, 1, 50),
+    "claude-opus-5-6": _claude(4, 0.20, 20, fast=2),
     "claude-opus-5-5": _claude(4, 0.20, 20, fast=2),
     "claude-opus-5": _claude(5, 0.50, 25, fast=2),
     "claude-opus-4-8": _claude(5, 0.50, 25),
@@ -65,6 +67,7 @@ BUILT_IN = {
     "claude-opus-4-5": _claude(5, 0.50, 25),
     "claude-opus-4-1": _claude(15, 1.50, 75),
     "claude-opus-4": _claude(15, 1.50, 75),
+    "claude-sonnet-5-6": _claude(2, 0.10, 10),
     "claude-sonnet-5-5": _claude(2, 0.10, 10),
     "claude-sonnet-5": _claude(2, 0.20, 10),
     "claude-sonnet-4-6": _claude(3, 0.30, 15),
